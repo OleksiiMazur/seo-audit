@@ -1,0 +1,25 @@
+# Sample robots.txt with a known answer per bot (see ai_access.py selftest).
+User-agent: *
+Content-Signal: search=yes, ai-train=no
+Disallow: /private/
+Allow: /private/press/
+Disallow: /tie
+Allow: /tie
+Disallow: /*?sort=
+Crawl-delay: 5
+
+Sitemap: https://example.test/sitemap.xml
+
+User-agent: GPTBot
+User-agent: CCBot
+Disallow: /
+
+User-agent: OAI-SearchBot
+Disallow: /drafts/*.html$
+Allow: /
+
+User-agent: gptbot
+Allow: /blog/
+
+User-agent: PerplexityBot
+Disallow:

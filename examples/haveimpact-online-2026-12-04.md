@@ -9,11 +9,12 @@ Raw output stays in `out/` (git-ignored). Total cost: $0.19 (AI-search sample); 
 
 | Area | Result | Source |
 |---|---|---|
-| Self-tests | 10 scripts, all pass | `selftest_all.py` |
+| Self-tests | 11 scripts, all pass | `selftest_all.py` |
 | Crawl | 12 of 12 pages: 200, self-canonical, one H1, title and description present, valid JSON-LD; **no issues** | `crawl.py` on `wp-sitemap.xml` |
 | Speed, real users | **no CrUX data yet**: too few visits | `psi.py -r 3` |
 | Speed, lab (explains only) | score 99-100, LCP 0.9-1.7 s, TBT 0 ms, page 0.11 MB | median of 3 independent runs |
 | Search Console | 4 clicks, 32 impressions in 28 days; 1 query+page row in 90 days, so no opportunities to report | `gsc.py` |
+| AI-bot access | robots.txt: all 16 bots may read both checked pages (own groups for GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, all `Allow: /`); home and "Über mich": the same words, H1 and JSON-LD with and without JavaScript (1,114 and 669 words) | `ai_access.py` |
 | AI search (OpenAI, DE) | cited for the brand query; **not cited for any of 4 local service queries** | `ai_citations.py` |
 
 ## Findings

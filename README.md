@@ -9,8 +9,9 @@ Built from audits of real sites. It is the workflow I use, written down so an ag
 ```
  self-tests ──► scope ──► measure ──────────────────────────────► report
  (all pass,     (pages,   speed (real users) · crawl · templates    findings with number, source,
-  or the step    queries,  links · Search Console · AI citations     how to reproduce, what only
-  is dropped)    access)   one polite request at a time              the owner can confirm
+  or the step    queries,  links · Search Console · AI-bot access    how to reproduce, what only
+  is dropped)    access)   AI citations                              the owner can confirm
+                           one polite request at a time
                                        │
                                        └──► re-check before sending
 ```
@@ -35,6 +36,7 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `links.py` | Links by destination pattern from a Screaming Frog export; re-check a random sample live to see what changed | 5 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
+| `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 21 |
 | `ai_citations.py` | Does AI search cite the site, only read it, or name it? Spending cap per run | 8 |
 | `trace_window.py` | Which script hosts kept the main thread busy during a slow click (from a DevTools trace) | 3 |
 | `check_secrets.py` | Pre-commit guard: blocks keys and private words before they reach git history | 12 |
@@ -74,6 +76,7 @@ The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses
 ## Limits
 
 - Outside-in only: no analytics, server logs or CMS access.
+- Whether a server or CDN blocks AI bots by User-Agent is not checked: that would mean pretending to be the bot. `ai_access.py` checks robots.txt and the HTML; the logs answer the rest.
 - AI-search results are a sample (one run per query, API model, not the ChatGPT app). Perplexity, Gemini and Google AI Overviews need a logged-in browser and are not automated here.
 - No Ahrefs/Semrush: backlink and keyword-volume data need paid API access.
 

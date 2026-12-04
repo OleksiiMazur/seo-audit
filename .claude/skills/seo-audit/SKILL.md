@@ -1,6 +1,6 @@
 ---
 name: seo-audit
-description: Outside-in SEO and AI-search (GEO) audit of a website with the scripts in this repo - speed from real users, crawl issues, structured data, Search Console opportunities, whether AI search cites the site. Use when asked to audit a site, check its technical SEO, find why it loses traffic, check AI-search visibility, or re-check earlier findings before sending a report.
+description: Outside-in SEO and AI-search (GEO) audit of a website with the scripts in this repo - speed from real users, crawl issues, structured data, Search Console opportunities, whether AI bots may read the pages and see the content without JavaScript, whether AI search cites the site. Use when asked to audit a site, check its technical SEO, find why it loses traffic, check AI-search visibility or AI-bot access, or re-check earlier findings before sending a report.
 ---
 
 # seo-audit
@@ -42,9 +42,10 @@ Audit a site from the outside and report only what can be proven.
 | 5 | Templates | `python3 -I scripts/template_compare.py <base> <others>` | text overlap per page |
 | 6 | Links (if a Screaming Frog export exists) | `links.py count ... --pattern name=regex`; later `links.py recheck` | links to retired hosts / sections |
 | 7 | Search Console (if access) | `gsc.py --site <prop> perf --by page`, `gsc.py ... opportunities` | striking-distance queries, cannibalization |
-| 8 | AI search | `ai_citations.py queries.txt out/ai --target <domain> --name <Brand> --max-usd 1` | cited / consulted-not-cited / named |
-| 9 | Slow interaction (if INP fails) | DevTools trace, then `trace_window.py <trace> <start> <end>` | which hosts hold the main thread |
-| 10 | Report | template below | `out/report.md` |
+| 8 | AI-bot access | `python3 -I scripts/ai_access.py <key urls>` | robots.txt per bot (search / user / training); text, H1, JSON-LD without JavaScript vs rendered |
+| 9 | AI search | `ai_citations.py queries.txt out/ai --target <domain> --name <Brand> --max-usd 1` | cited / consulted-not-cited / named |
+| 10 | Slow interaction (if INP fails) | DevTools trace, then `trace_window.py <trace> <start> <end>` | which hosts hold the main thread |
+| 11 | Report | template below | `out/report.md` |
 
 Skip steps that need access you do not have, and list them in the report under "Not checked".
 
@@ -64,5 +65,9 @@ Owner to confirm: <what only they can see>
 - **A crawl row is 429.** Re-fetch that URL alone after a pause before counting it as an error.
 - **Origin data instead of URL data** (`(origin)` in psi.py). Say so; it is the whole site, not that page.
 - **GSC position 8 from 3 impressions.** Not a finding. Use `--min-imp`.
+- **A training bot is blocked** (GPTBot, ClaudeBot, CCBot, Google-Extended). The owner's choice, not a finding: it keeps the site out of model training, not out of AI search. A finding is a blocked search or user bot (OAI-SearchBot, PerplexityBot, ChatGPT-User ...), often blocked by accident together with GPTBot.
+- **Text only after JavaScript** (`ai_access.py` flags `words`, `h1`, `jsonld`). Most AI crawlers read the HTML without running scripts, so that text does not exist for them; Googlebot renders it. Report with both numbers.
+- **The rendered page has less text than the HTML.** Usually a bot challenge or a consent wall in headless Chrome. Look at it before reporting anything.
+- **"Does the server block AI bots?"** Not checkable from outside without pretending to be the bot, which we do not do. Indirect sign: `ai_citations.py` shows the page as consulted, so that bot got it. Otherwise: owner to confirm from server or CDN logs.
 - **The AI answered from memory** (`searched` = False). Not "not cited"; nobody was cited. Retry with `--force-search` and report both.
 - **Keys.** Never print, never pass as an argument, never write into the repo. Scripts read them from the key folder; the pre-commit hook blocks them.

@@ -6,7 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = ["common.py", "check_secrets.py", "page.py", "crawl.py", "template_compare.py", "links.py",
-           "trace_window.py", "psi.py", "gsc.py", "ai_citations.py"]
+           "trace_window.py", "psi.py", "gsc.py", "ai_access.py", "ai_citations.py"]
 
 bad = []
 for s in SCRIPTS:
