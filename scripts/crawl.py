@@ -86,8 +86,9 @@ def row(url, status, final, html):
     return r
 
 
-def summary(rows):
-    """{issue: [urls]} for the report. Only pages that answered 200 are judged on content."""
+def summary(rows, every=False):
+    """{issue: [urls]} for the report. Only pages that answered 200 are judged on content.
+    every=True keeps the issues with no pages too, so the report always lists the same rows."""
     ok = [r for r in rows if r["status"] == 200]
     titles = Counter(r["title"] for r in ok if r.get("title"))
     issues = {
@@ -102,7 +103,7 @@ def summary(rows):
         "article without dateModified": [r["url"] for r in ok if r.get("date_published") and not r.get("date_modified")],
         "broken JSON-LD": [r["url"] for r in ok if r.get("jsonld_errors")],
     }
-    return {k: v for k, v in issues.items() if v}
+    return issues if every else {k: v for k, v in issues.items() if v}
 
 
 def crawl(urls, out, fetcher):
@@ -147,6 +148,9 @@ def selftest():
     c.eq("not 200 has status", s["not 200"], ["https://e.test/gone/ (404)"])
     c.eq("h1 count shown", s["h1 count is not 1"], ["https://e.test/b/ (2)"])
     c.eq("article without dateModified", s["article without dateModified"], ["https://e.test/a/?x=1&y=2"])
+    every = summary(rows, every=True)
+    c.eq("every=True: all 10 issue types, the empty ones as []",
+         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (10, True, []))
     return c.done()
 
 
@@ -163,8 +167,11 @@ if __name__ == "__main__":
         out = a[a.index("--urls") + 2]
     urls = list(dict.fromkeys(urls))[: int(opt("--limit", "100000"))]
     rows = crawl(urls, out, fetcher)
-    print(f"{len(rows)} pages -> {out}")
-    for issue, items in summary(rows).items():
+    print(f"{len(rows)} pages -> {out}\n\nissue candidates (pages):")
+    issues = summary(rows, every=True)
+    for issue, items in issues.items():
+        print(f"  {issue:<30} {len(items)}")
+    for issue, items in ((k, v) for k, v in issues.items() if v):
         print(f"\n{issue}: {len(items)}")
         for x in items[:10]:
             print(f"  {x}")

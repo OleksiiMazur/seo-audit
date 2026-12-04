@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""One command per audit task. The task fixes the steps, so the same inputs give a report with the same sections.
+
+  run.py speed <url> [...]
+  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...]
+  run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] [--country US] [--max-usd 1]]
+  run.py gsc   --site <sc-domain:example.com | https://example.com/>
+  run.py recheck <out/.../report.md>
+  run.py --selftest
+
+What each task runs, always in this order:
+  speed    psi.py (real users, CrUX p75; lab median of 3; heaviest files), then page.py per URL
+  tech     crawl.py (one row per page, issue candidates), then template_compare.py (only with --template)
+  ai       ai_access.py (robots.txt per bot; the page without JavaScript vs rendered),
+           then ai_citations.py (only with --queries), then the same with --force-search for the
+           queries the model answered from memory. --max-usd caps each of the two AI-search steps.
+  gsc      gsc.py perf by page, perf by query, opportunities
+  recheck  the task of an earlier report with the same inputs, plus "What changed" per step
+
+Every run starts with selftest_all.py; a step whose script fails its self-test is dropped.
+A step that does not run (input not given, self-test failed) keeps its place and says why,
+so two reports of one task always have the same sections in the same order.
+Output: out/<host>/<date>-<task>[-N]/report.md, plus NN-<step>.txt with the full output of each step.
+The report ends with an empty "Findings" section: the only part a person or an agent writes.
+"""
+import argparse
+import csv
+import datetime
+import difflib
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from common import FIXTURES, Checks  # noqa: E402
+
+TITLES = {"speed": "Speed", "tech": "Technical state", "ai": "AI visibility", "gsc": "Search Console"}
+NOT_CHECKED = {
+    "speed": ["Lab numbers explain; they are not findings. Speed findings come from the real-user columns.",
+              "Which scripts slow down a click: needs a DevTools trace of a slow interaction (`trace_window.py`)."],
+    "tech": ["Pages that are not in the sitemap or the URL list.",
+             "Links by destination (`links.py`): needs a Screaming Frog export."],
+    "ai": ["Whether the server or CDN blocks AI bots by User-Agent: checking it means pretending to be the bot. "
+           "Owner to confirm from server or CDN logs.",
+           "AI search other than OpenAI (Perplexity, Gemini, Google AI Overviews). "
+           "One run per query; the API model is not the ChatGPT app."],
+    "gsc": ["Index status per URL (`gsc.py inspect`).", "Anything outside Search Console: analytics, conversions."],
+}
+MAX_LINES = 200
+
+
+def parse(argv):
+    ap = argparse.ArgumentParser(prog="run.py", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="task", required=True)
+    p = sub.add_parser("speed")
+    p.add_argument("urls", nargs="+")
+    p = sub.add_parser("tech")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--sitemap")
+    g.add_argument("--urls")
+    p.add_argument("--limit", type=int)
+    p.add_argument("--template", nargs="+")
+    p = sub.add_parser("ai")
+    p.add_argument("urls", nargs="+")
+    p.add_argument("--queries")
+    p.add_argument("--target")
+    p.add_argument("--name")
+    p.add_argument("--country", default="US")
+    p.add_argument("--max-usd", default="1")
+    p = sub.add_parser("gsc")
+    p.add_argument("--site", required=True)
+    p = sub.add_parser("recheck")
+    p.add_argument("report")
+    return ap.parse_args(argv)
+
+
+def host(a):
+    if a.task == "gsc":
+        h = a.site[10:] if a.site.startswith("sc-domain:") else urllib.parse.urlparse(a.site).hostname
+    elif a.task == "tech":
+        src = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
+                                if x.strip() and not x.startswith("#"))
+        h = urllib.parse.urlparse(src).hostname
+    else:
+        h = urllib.parse.urlparse(a.urls[0]).hostname
+    h = (h or "site").lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def step(key, title, script, cmds=(), skip=None, later=None, summary=None):
+    return {"key": key, "title": title, "script": script, "cmds": list(cmds), "skip": skip,
+            "later": later, "summary": summary}
+
+
+def steps(a, d):
+    """The fixed steps of a task. d = the run's output folder."""
+    if a.task == "speed":
+        return [step("users", "Real users (CrUX p75), lab median of 3 runs, heaviest files", "psi.py",
+                     [[*a.urls, "-r", "3", "--heavy", "10", "--save", d / "psi"]]),
+                step("html", "What the HTML loads", "page.py", [[u] for u in a.urls], summary=page_summary)]
+    if a.task == "tech":
+        src = ["--sitemap", a.sitemap] if a.sitemap else ["--urls", a.urls]
+        lim = ["--limit", str(a.limit)] if a.limit else []
+        return [step("crawl", "Crawl: one row per page, issue candidates", "crawl.py",
+                     [[*src, d / "crawl.csv", *lim]]),
+                step("templates", "Text shared by pages of one template", "template_compare.py",
+                     [a.template] if a.template else [], None if a.template else "not run: no --template given")]
+    if a.task == "ai":
+        base = ["--target", a.target or host(a), "--country", a.country, "--max-usd", a.max_usd]
+        base += ["--name", a.name] if a.name else []
+        no_q = None if a.queries else "not run: no --queries given"
+        return [step("access", "AI-bot access: robots.txt per bot, the page without JavaScript vs rendered",
+                     "ai_access.py", [a.urls]),
+                step("cited", "AI search (OpenAI): cited, consulted, named", "ai_citations.py",
+                     [[a.queries, d / "ai", *base]] if a.queries else [], no_q, summary=citations_summary),
+                step("forced", "AI search again, forced to search, for the queries answered from memory",
+                     "ai_citations.py", skip=no_q, later=lambda: forced(d, base), summary=citations_summary)]
+    if a.task == "gsc":
+        s = ["--site", a.site]
+        return [step("pages", "Clicks and impressions by page, 28 days", "gsc.py", [[*s, "perf", "--by", "page"]]),
+                step("queries", "Clicks and impressions by query, 28 days", "gsc.py",
+                     [[*s, "perf", "--by", "query"]]),
+                step("opportunities", "Queries at position 4-20; several pages on one query (90 days)", "gsc.py",
+                     [[*s, "opportunities"]])]
+    raise ValueError(a.task)
+
+
+def forced(d, base):
+    """Second AI-search pass: only the queries where the model did not search."""
+    res = d / "ai" / "results.csv"
+    if not res.exists():
+        return [], "not run: the previous step wrote no results"
+    with open(res, encoding="utf-8") as f:
+        qs = [r["query"] for r in csv.DictReader(f) if r["searched"] == "False"]
+    if not qs:
+        return [], "not needed: the model searched for every query"
+    qf = d / "no-search-queries.txt"
+    qf.write_text("\n".join(qs) + "\n", encoding="utf-8")
+    return [[qf, d / "ai-forced", "--force-search", *base]], None
+
+
+def md_table(head, rows):
+    return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+                     + ["| " + " | ".join(str(v) for v in r) + " |" for r in rows])
+
+
+def page_summary(runs):
+    """page.py JSON per page -> one table row each, plus the blocking files by name."""
+    head = ["page", "blocking JS", "blocking CSS", "preconnect", "preload", "img", "lazy", "first img lazy",
+            "img no size"]
+    rows, files = [], []
+    for cmd, out in runs:
+        src = str(cmd[0])
+        page = (urllib.parse.urlparse(src).path or "/") if "://" in src else Path(src).name
+        try:
+            r = json.loads(out)
+        except ValueError:
+            rows.append([page, "no data"] + [""] * (len(head) - 2))
+            continue
+        n = lambda v: len(v) if isinstance(v, list) else v  # noqa: E731
+        rows.append([page, n(r["blocking_head_scripts"]), n(r["render_blocking_css"]), n(r["preconnects"]),
+                     n(r["preloads"]), r["img_total"], r["img_lazy"], "yes" if r["first_img_lazy"] else "no",
+                     r["img_without_dimensions"]])
+        files += [f"{page}  JS   {x}" for x in r["blocking_head_scripts"]]
+        files += [f"{page}  CSS  {x}" for x in r["render_blocking_css"]]
+    return "\n".join([md_table(head, rows)] + (["", "Blocking files:", ""] + [f"- `{x}`" for x in files]
+                                                if files else []))
+
+
+def citations_summary(runs):
+    """ai_citations.py results.csv -> one row per query: searched, cited, consulted only, named."""
+    cmd, out = runs[0]
+    res = Path(str(cmd[1])) / "results.csv"
+    if not res.exists():
+        return fence(out)
+    with open(res, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    yn = lambda v: {"True": "yes", "False": "no"}.get(v, v or "-")  # noqa: E731
+    cell = lambda v: (v or "-").replace("|", "\\|")  # noqa: E731
+    table = md_table(["#", "query", "searched", "cited", "consulted, not cited", "named", "cited domains"],
+                     [[r["n"], cell(r["query"]), "error: " + cell(r["error"])[:60] if r.get("error") else yn(r["searched"]),
+                       yn(r["cited"]), cell(r["consulted_only"]), yn(r["named"]), cell(r["cited_domains"])]
+                      for r in rows])
+    tail = [x for x in out.splitlines() if x.startswith(("total ", "STOP "))]
+    return "\n".join([table, ""] + tail)
+
+
+def show(x):
+    """A path inside the repo relative to it; quoted if the shell needs it."""
+    s = str(x)
+    if s.startswith("/"):
+        try:
+            s = str(Path(s).relative_to(ROOT))
+        except ValueError:
+            pass
+    return shlex.quote(s)
+
+
+def fence(text, lang="text"):
+    ls = text.rstrip("\n").splitlines() or ["(no output)"]
+    more = [f"... {len(ls) - MAX_LINES} more lines in the full output"] if len(ls) > MAX_LINES else []
+    return "\n".join([f"````{lang}", *ls[:MAX_LINES], *more, "````"])
+
+
+def selftests(runner):
+    """Names of the scripts whose self-test fails. '*' = the self-test run itself broke."""
+    r = runner([sys.executable, "-I", str(HERE / "selftest_all.py")], cwd=ROOT, capture_output=True, text=True)
+    failed = set(re.findall(r"^FAIL (\S+\.py)\b", r.stdout, re.M))
+    return failed or ({"*"} if r.returncode else set())
+
+
+def new_dir(base, today, name):
+    d, n = base / f"{today}-{name}", 2
+    while d.exists():
+        d, n = base / f"{today}-{name}-{n}", n + 1
+    d.mkdir(parents=True)
+    return d
+
+
+def changes(old_dir, d, results):
+    """Per step: changed lines between the earlier and this run's full output (commands left out)."""
+    out = []
+    for r in results:
+        old_f = old_dir / r["raw"]
+        old = old_f.read_text(encoding="utf-8").splitlines() if old_f.exists() else []
+        new = (d / r["raw"]).read_text(encoding="utf-8").splitlines()
+        keep = lambda ls: [x for x in ls if not x.startswith("$ ")]  # noqa: E731
+        diff = [x for x in difflib.unified_diff(keep(old), keep(new), lineterm="", n=0)
+                if not x.startswith(("---", "+++", "@@"))]
+        out.append((r["n"], r["title"], diff))
+    return out
+
+
+def render(a, argv, d, today, failed, results, since=None):
+    L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps({'argv': argv})} -->", "",
+         "| | |", "|---|---|",
+         f"| Reproduce | `python3 -I scripts/run.py {' '.join(show(x) for x in argv)}` |",
+         f"| Self-tests | {'failed: ' + ', '.join(sorted(failed)) + ' (their steps are dropped)' if failed else 'all passed'} |",
+         f"| Full output | `{show(d)}/` |"]
+    if since:
+        L.append(f"| Re-check of | `{show(since[0])}` |")
+    L.append("")
+    for r in results:
+        L += [f"## {r['n']}. {r['title']}", ""]
+        if r["skip"]:
+            L += [r["skip"][0].upper() + r["skip"][1:] + ".", ""]
+            continue
+        L += [f"- `{c}`" for c in r["shown"]]
+        L += [f"- exit {', '.join(map(str, r['codes']))}; full output: `{r['raw']}`", ""]
+        L += [r["summary"](r["runs"]) if r["summary"] else fence("\n".join(o for _, o in r["runs"])), ""]
+    L += ["## Not checked", ""] + [f"- {x}" for x in NOT_CHECKED[a.task]] + [""]
+    if since:
+        L += [f"## What changed since {since[1]}", ""]
+        for n, title, diff in since[2]:
+            L += [f"### {n}. {title}", "", fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
+    L += ["## Findings", "", "<!-- One block per finding, in the format from SKILL.md. Nothing holds: write None. -->",
+          ""]
+    return "\n".join(L)
+
+
+def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lambda m: print(m, file=sys.stderr)):
+    a, old = parse(argv), None
+    if a.task == "recheck":
+        old = Path(a.report)
+        argv = json.loads(re.search(r"<!-- run.py (\{.*\}) -->", old.read_text(encoding="utf-8"))[1])["argv"]
+        a = parse(argv)
+    today = today or datetime.date.today().isoformat()
+    d = new_dir(base / host(a), today, a.task + ("-recheck" if old else ""))
+    failed = selftests(runner)
+    log(f"self-tests: {'failed ' + ', '.join(sorted(failed)) if failed else 'all passed'}")
+    results, bad = [], False
+    for i, st in enumerate(steps(a, d), 1):
+        cmds, skip = st["cmds"], st["skip"]
+        if not skip and st["later"]:
+            cmds, skip = st["later"]()
+        if not skip and failed & {st["script"], "*"}:
+            skip, bad = f"dropped: {st['script']} failed its self-test", True
+        runs, codes, shown, raw = [], [], [], []
+        for c in [] if skip else cmds:
+            shown.append(f"python3 -I scripts/{st['script']} " + " ".join(show(x) for x in c))
+            log(f"[{i}] {shown[-1]}")
+            r = runner([sys.executable, "-I", str(HERE / st["script"]), *map(str, c)],
+                       cwd=ROOT, capture_output=True, text=True)
+            out = (r.stdout + (f"\nstderr:\n{r.stderr}" if r.stderr.strip() else "")).replace(str(d), "<out>")
+            runs.append((c, out))
+            codes.append(r.returncode)
+            raw += [f"$ {shown[-1]}", out.rstrip("\n"), f"exit {r.returncode}", ""]
+        name = f"{i:02d}-{st['key']}.txt"
+        (d / name).write_text("\n".join(raw) if raw else skip + "\n", encoding="utf-8")
+        bad = bad or any(codes)
+        results.append({**st, "n": i, "skip": skip, "runs": runs, "codes": codes, "shown": shown, "raw": name})
+    since = None
+    if old:
+        m = re.match(r"\d{4}-\d{2}-\d{2}", old.parent.name)
+        since = (old, m[0] if m else old.parent.name, changes(old.parent, d, results))
+    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since), encoding="utf-8")
+    log(f"report: {show(d / 'report.md')}")
+    return (1 if bad else 0), d
+
+
+def selftest():
+    c = Checks()
+    A = lambda *x: parse(list(x))  # noqa: E731
+    flat = lambda st: [[str(x) for x in cmd] for cmd in st["cmds"]]  # noqa: E731
+    o = Path("/o")
+
+    sp = steps(A("speed", "https://www.ex.test/", "https://www.ex.test/b/"), o)
+    c.eq("speed: psi once for all URLs, then page.py per URL", [(s["script"], flat(s)) for s in sp],
+         [("psi.py", [["https://www.ex.test/", "https://www.ex.test/b/", "-r", "3", "--heavy", "10", "--save",
+                       "/o/psi"]]),
+          ("page.py", [["https://www.ex.test/"], ["https://www.ex.test/b/"]])])
+    c.eq("host: www dropped; sc-domain and URL property",
+         [host(A("speed", "https://www.Ex.test/x")), host(A("gsc", "--site", "sc-domain:ex.test")),
+          host(A("gsc", "--site", "https://ex.test/"))], ["ex.test"] * 3)
+    t = steps(A("tech", "--sitemap", "https://ex.test/sitemap.xml", "--limit", "50"), o)
+    c.eq("tech without --template: crawl runs, the template step keeps its place",
+         [(s["key"], flat(s), s["skip"]) for s in t],
+         [("crawl", [["--sitemap", "https://ex.test/sitemap.xml", "/o/crawl.csv", "--limit", "50"]], None),
+          ("templates", [], "not run: no --template given")])
+    g = steps(A("gsc", "--site", "sc-domain:ex.test"), o)
+    c.eq("gsc: by page, by query, opportunities", [flat(s)[0][2:] for s in g],
+         [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"]])
+    na = steps(A("ai", "https://ex.test/"), o)
+    c.eq("ai without --queries: both AI-search steps keep their place", [s["skip"] for s in na],
+         [None, "not run: no --queries given", "not run: no --queries given"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        ai = steps(A("ai", "https://www.ex.test/", "--queries", "q.txt", "--name", "Ex"), t)
+        c.eq("ai: target from the URL, cap passed on", flat(ai[1])[0],
+             ["q.txt", f"{t}/ai", "--target", "ex.test", "--country", "US", "--max-usd", "1", "--name", "Ex"])
+        c.eq("forced pass before any results", ai[2]["later"](), ([], "not run: the previous step wrote no results"))
+        (t / "ai").mkdir()
+        rows = "n,query,searched\n1,alpha,True\n2,beta,False\n3,gamma,\n4,delta,False\n"
+        (t / "ai" / "results.csv").write_text(rows, encoding="utf-8")
+        cmds, skip = ai[2]["later"]()
+        c.eq("forced pass: only queries answered from memory (not errors)",
+             ((t / "no-search-queries.txt").read_text(), [str(x) for x in cmds[0]][:3], skip),
+             ("beta\ndelta\n", [f"{t}/no-search-queries.txt", f"{t}/ai-forced", "--force-search"], None))
+        (t / "ai" / "results.csv").write_text("n,query,searched\n1,alpha,True\n", encoding="utf-8")
+        c.eq("forced pass not needed", ai[2]["later"](), ([], "not needed: the model searched for every query"))
+        (t / "ai" / "results.csv").write_text(
+            "n,query,searched,cited,cited_urls,consulted_only,named,n_cited,cited_domains,usd,error\n"
+            "1,a | b,True,False,,https://ex.test/x,False,2,o.test p.test,0.04,\n"
+            "2,c,,,,,,,,,HTTP 500\n", encoding="utf-8")
+        c.eq("citations table: consulted-not-cited shown, pipe escaped, error in place of searched",
+             citations_summary([(["q.txt", t / "ai"], "[1] ...\ntotal $0.040; 2 rows -> x\n")]).splitlines()[2:],
+             ["| 1 | a \\| b | yes | no | https://ex.test/x | no | o.test p.test |",
+              "| 2 | c | error: HTTP 500 | - | - | - | - |", "", "total $0.040; 2 rows -> x"])
+
+    class R:
+        def __init__(self, code, out, err=""):
+            self.returncode, self.stdout, self.stderr = code, out, err
+
+    def fake(n, fail=""):
+        def runner(cmd, **kw):
+            name = Path(cmd[2]).name
+            if name == "selftest_all.py":
+                lines = [f"{'FAIL' if s == fail else 'ok  '} {s:<20} selftest" for s in ("page.py", "psi.py", "gsc.py")]
+                return R(1 if fail else 0, "\n".join(lines + ["FAIL title", "     got: 1"]) + "\n")
+            if name == "page.py":
+                return R(0, page_json)
+            return R(0, "striking distance: 0\n" if "opportunities" in cmd else f"clicks {n}\n")
+        return runner
+
+    import page  # noqa: E402
+    r = page.analyse((FIXTURES / "page.html").read_text(encoding="utf-8"))
+    r.pop("_links")
+    page_json = json.dumps(r)
+    quiet = lambda m: None  # noqa: E731
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        code, d = execute(["speed", "https://ex.test/"], t, "2026-12-04", fake(1, fail="psi.py"), quiet)
+        rep = (d / "report.md").read_text()
+        c.eq("failed self-test: its step dropped, the rest runs, exit 1",
+             (code, d.name, [x for x in rep.splitlines() if x.startswith("#")]),
+             (1, "2026-12-04-speed", ["# Speed: ex.test, 2026-12-04",
+                                      "## 1. Real users (CrUX p75), lab median of 3 runs, heaviest files",
+                                      "## 2. What the HTML loads", "## Not checked", "## Findings"]))
+        c.eq("dropped step says why; checks output 'FAIL title' is not a script",
+             ("Dropped: psi.py failed its self-test." in rep, "| Self-tests | failed: psi.py (their" in rep),
+             (True, True))
+        # fixture page.html by hand: /block.js; /a.css + fonts css (print.css excluded); 1 preconnect; 0 preload;
+        # 3 img: hero (lazy, no size), a (sized), b (lazy, no size)
+        c.eq("page table row, counted by hand", "| / | 1 | 2 | 1 | 0 | 3 | 2 | yes | 2 |" in rep, True)
+        distinct = {"blocking_head_scripts": ["/j"], "render_blocking_css": ["/c1", "/c2"], "preconnects": 3,
+                    "preloads": ["/p"] * 4, "img_total": 5, "img_lazy": 6, "first_img_lazy": False,
+                    "img_without_dimensions": 7}
+        c.eq("page table: every column from its own field",
+             page_summary([(["https://x.test/p/"], json.dumps(distinct))]).splitlines()[2],
+             "| /p/ | 1 | 2 | 3 | 4 | 5 | 6 | no | 7 |")
+
+        _, d1 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
+        _, d2 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-05", fake(17), quiet)
+        mask = lambda p: re.sub(r"\d+", "#", (p / "report.md").read_text())  # noqa: E731
+        c.eq("same task, same inputs, other numbers: the same report with numbers masked", mask(d1), mask(d2))
+        _, d3 = execute(["recheck", str(d1 / "report.md")], t, "2026-12-06", fake(7), quiet)
+        rep = (d3 / "report.md").read_text()
+        part = rep[rep.index("## What changed"):rep.index("## Findings")]
+        c.eq("recheck: same inputs, changed lines per step, unchanged step says so",
+             (d3.name, part.count("-clicks 4\n+clicks 7"), part.count("No change."),
+              "## What changed since 2026-12-04" in part, "| Re-check of |" in rep),
+             ("2026-12-06-gsc-recheck", 2, 1, True, True))
+        _, d4 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
+        c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
+    return c.done()
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a == ["--selftest"]:
+        sys.exit(selftest())
+    a = [str(Path(x).resolve()) if "://" not in x and not x.startswith("-") and Path(x).is_file() else x for x in a]
+    sys.exit(execute(a)[0])
