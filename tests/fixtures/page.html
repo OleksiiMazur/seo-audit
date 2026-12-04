@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><title>Sample   page</title>
+<meta name="description" content="A short description.">
+<link rel="canonical" href="https://example.com/sample/">
+<link rel="alternate" hreflang="en" href="https://example.com/sample/">
+<link rel="alternate" hreflang="de" href="https://example.com/de/sample/">
+<link rel="stylesheet" href="/a.css">
+<link rel="stylesheet" href="/print.css" media="print">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">
+<style>.hidden{display:none}</style>
+<script src="/block.js"></script>
+<script src="/a.js" async></script>
+<script src="/d.js" defer></script>
+<script type="module" src="/m.js"></script>
+<script>var notCounted = "one two three";</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"X"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1}]}]}</script>
+<script type="application/ld+json">{"@type":"Article","author":{"@type":"Person","name":"A"}}</script>
+<script type="application/ld+json">{ broken json </script>
+</head><body>
+<h1>Hello <b>World</b></h1>
+<p>alpha beta gamma delta</p>
+<noscript>should not count</noscript>
+<h2>First part</h2><a href="/about/">About us</a>
+<h2>Second <span>part</span></h2><a href="https://other.example/" rel="nofollow">Partner</a>
+<svg><text>svgtext</text></svg>
+<div itemscope itemtype="https://schema.org/Product">x</div>
+<img src="hero.jpg" loading="lazy" alt="Hero">
+<img src="a.jpg" width="10" height="10" alt="">
+<img src="b.jpg" loading="lazy" srcset="b2.jpg 2x">
+<script src="/late.js"></script>
+</body></html>

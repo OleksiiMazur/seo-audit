@@ -1,0 +1,17 @@
+# Audit output and raw data stay local
+out/
+*.csv
+!tests/fixtures/*.csv
+raw/
+# Keys and secrets never in the repo (the pre-commit hook checks too)
+.env
+.env.*
+!.env.example
+*.pem
+*-sa.json
+*credentials*.json
+*-key
+*-token
+denylist
+__pycache__/
+*.pyc

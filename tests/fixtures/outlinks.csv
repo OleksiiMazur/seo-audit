@@ -1,0 +1,4 @@
+﻿"Type","Source","Destination","Follow"
+"Hyperlink","https://e.test/a/","https://old.e.test/x/","true"
+"Image","https://e.test/a/","https://old.e.test/i.png","true"
+"Hyperlink","https://e.test/b/","https://e.test/c/","false"

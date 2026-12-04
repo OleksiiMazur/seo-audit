@@ -1,0 +1,10 @@
+{"traceEvents":[
+{"ph":"M","pid":1,"tid":10,"name":"thread_name","args":{"name":"CrRendererMain"}},
+{"ph":"M","pid":1,"tid":20,"name":"thread_name","args":{"name":"Compositor"}},
+{"ph":"X","pid":1,"tid":10,"name":"EventDispatch","ts":1000,"dur":300000,"args":{"data":{"type":"click"}}},
+{"ph":"X","pid":1,"tid":10,"name":"FunctionCall","ts":1100,"dur":200000,"args":{"data":{"url":"https://pixel.ads.example/t.js"}}},
+{"ph":"X","pid":1,"tid":10,"name":"FunctionCall","ts":201200,"dur":50000,"args":{"data":{"url":"https://app.example/app.js"}}},
+{"ph":"X","pid":1,"tid":10,"name":"TimerFire","ts":400000,"dur":40000,"args":{"data":{"url":"https://cdn.example/r.js"}}},
+{"ph":"X","pid":1,"tid":20,"name":"FunctionCall","ts":5000,"dur":999000,"args":{"data":{"url":"https://other.thread/x.js"}}},
+{"ph":"X","pid":1,"tid":10,"name":"FunctionCall","ts":900000,"dur":10000,"args":{"data":{"url":"https://outside.window/x.js"}}}
+]}
