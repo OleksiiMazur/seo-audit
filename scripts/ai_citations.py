@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -122,20 +123,43 @@ def ask(query, model, country, key, force=False):
         return json.loads(r.read())
 
 
-def run(qfile, out_dir, model, max_usd, country, force=False, name=None):
+QUOTA_CODES = {"insufficient_quota"}  # OpenAI error code when the account has no credits (HTTP 429)
+
+
+def quota_error(e):
+    """True when an API error says the credits ran out; read from the error code, not the message text."""
+    if not isinstance(e, urllib.error.HTTPError):
+        return False
+    try:
+        body = json.loads(e.read() or b"{}")
+    except (ValueError, OSError):
+        return False
+    return (body.get("error") or {}).get("code") in QUOTA_CODES
+
+
+def read_queries(qfile):
+    return [q.strip() for q in open(qfile, encoding="utf-8") if q.strip() and not q.startswith("#")]
+
+
+def run(qfile, out_dir, model, max_usd, country, force=False, name=None, asker=ask, key=None):
+    """Exit code: 0 = ran (some queries may have failed, the summary says how many);
+    1 = every query failed, or the credits ran out mid-run (paid results are kept)."""
     if model not in PRICES:
         raise SystemExit(f"STOP: no price for {model}")
-    queries = [q.strip() for q in open(qfile, encoding="utf-8") if q.strip() and not q.startswith("#")]
-    key = read_key("openai-key", "OPENAI_API_KEY")
+    queries = read_queries(qfile)
+    key = key or read_key("openai-key", "OPENAI_API_KEY")
     os.makedirs(os.path.join(out_dir, "raw"), exist_ok=True)
-    total, rows = 0.0, []
+    total, rows, stopped = 0.0, [], None
     for i, q in enumerate(queries, 1):
         if total + EST_PER_QUERY > max_usd:
             print(f"STOP before query {i}: spent ${total:.3f}, cap ${max_usd}")
             break
         try:
-            resp = ask(q, model, country, key, force)
+            resp = asker(q, model, country, key, force)
         except Exception as e:  # noqa: BLE001
+            if quota_error(e):
+                stopped = f"stopped: OpenAI credits ran out after {i - 1} of {len(queries)} queries"
+                break
             print(f"[{i}] ERR {e}")
             rows.append({"n": i, "query": q, "error": str(e)})
             continue
@@ -158,6 +182,12 @@ def run(qfile, out_dir, model, max_usd, country, force=False, name=None):
         for r in rows:
             w.writerow({k: r.get(k, "") for k in keys})
     print(f"total ${total:.3f}; {len(rows)} rows -> {out_dir}/results.csv")
+    failed = sum(1 for r in rows if r.get("error"))
+    if stopped:
+        print(stopped)
+    elif failed:
+        print(f"{failed} of {len(rows)} queries failed")
+    return 1 if stopped or (rows and failed == len(rows)) else 0
 
 
 def selftest():
@@ -186,6 +216,41 @@ def selftest():
     c.eq("look-alike domain is not the target", is_target("https://notexample.com/a"), False)
     # by hand: (8000 * 1.00 + 2000 * 0.05 + 1000 * 5.00) / 1e6 + 1 search * 0.01 = 0.0231
     c.eq("cost gpt-6.1-terra", round(cost(sample, "gpt-6.1-terra"), 6), 0.0231)
+
+    import contextlib
+    import io
+    import tempfile
+
+    def http(code, err_code):
+        return urllib.error.HTTPError(API_URL, code, "x", {}, io.BytesIO(json.dumps({"error": {"code": err_code}}).encode()))
+
+    def asker(fail_at, error):
+        def a(q, *args):
+            if int(q[1:]) in fail_at:
+                raise error()
+            return sample
+        return a
+    here = Path(__file__).resolve().parent.parent / "out"
+    here.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=here) as tmp:
+        qf = Path(tmp) / "q.txt"
+        qf.write_text("q1\nq2\nq3\nq4\nq5\n", encoding="utf-8")
+
+        def go(fail_at, error=lambda: OSError("timeout")):
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                code = run(str(qf), tmp, "gpt-6.1-terra", 10, "US", asker=asker(fail_at, error), key="test")
+            return code, buf.getvalue(), sorted(x.name for x in (Path(tmp) / "raw").iterdir())
+        code, out, _ = go({1, 2, 3, 4, 5})
+        c.eq("every query failed -> exit 1", (code, "5 of 5 queries failed" in out), (1, True))
+        code, out, _ = go({3})
+        c.eq("1 of 5 failed -> exit 0 and a summary line", (code, "1 of 5 queries failed" in out), (0, True))
+        for f in (Path(tmp) / "raw").iterdir():
+            f.unlink()
+        code, out, raw = go({2, 3, 4, 5}, lambda: http(429, "insufficient_quota"))
+        c.eq("credits ran out at query 2: 1 result kept, nothing more asked, exit 1",
+             (code, "stopped: OpenAI credits ran out after 1 of 5 queries" in out, raw, "[3]" in out),
+             (1, True, ["01.json"], False))
+        c.eq("a 429 rate limit is not 'credits ran out'", quota_error(http(429, "rate_limit_exceeded")), False)
     return c.done()
 
 
@@ -197,5 +262,5 @@ if __name__ == "__main__":
     TARGET = opt("--target", None)
     if not TARGET:
         sys.exit("--target example.com is required")
-    run(a[0], a[1], opt("--model", "gpt-6.1-terra"), float(opt("--max-usd", "2.0")), opt("--country", "US"),
-        "--force-search" in a, opt("--name", None))
+    sys.exit(run(a[0], a[1], opt("--model", "gpt-6.1-terra"), float(opt("--max-usd", "2.0")), opt("--country", "US"),
+                 "--force-search" in a, opt("--name", None)))

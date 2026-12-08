@@ -162,10 +162,12 @@ def compare(raw_html, rendered_html):
 
 
 def find_chrome(explicit=None):
-    for c in [explicit, os.environ.get("CHROME")] + CHROMES:
-        if c and shutil.which(c):
-            return shutil.which(c)
-    return None
+    """A path given (--chrome or $CHROME) is the only one tried: missing file -> None, no search in PATH,
+    so "no Chrome" can be checked on a machine that has one."""
+    given = explicit or os.environ.get("CHROME")
+    if given:
+        return shutil.which(given)
+    return next((shutil.which(c) for c in CHROMES if shutil.which(c)), None)
 
 
 def render(url, chrome, budget_ms=10000, timeout=90):
@@ -200,7 +202,7 @@ def main(argv):
     for u in urls:
         s = urlsplit(u)
         by_host.setdefault(f"{s.scheme}://{s.netloc}", []).append(path_of(u))
-    problems = []
+    problems, tool = [], []
     for host, paths in by_host.items():
         status, _, text = f.get(host + "/robots.txt")
         policy = status_policy(status)
@@ -231,10 +233,12 @@ def main(argv):
             r = analyse(raw)
             print(f"  raw HTML: {r['visible_words']} words, H1 {r['h1_count']}, JSON-LD {', '.join(r['jsonld_types']) or '-'}")
             print("  rendered: not checked (" + ("--no-render" if no_render else "no Chrome found; set $CHROME") + ")\n")
+            tool += [] if no_render else [f"{u}: not compared, no Chrome found"]
             continue
         rendered = render(u, chrome)
         if rendered is None:
             print("  rendered: Chrome failed or timed out; not compared\n")
+            tool.append(f"{u}: not compared, Chrome failed or timed out")
             continue
         c = compare(raw, rendered)
         a, b = c["raw"], c["rendered"]
@@ -255,7 +259,9 @@ def main(argv):
     for p in problems:
         print(f"  - {p}")
     print("Not checked: whether the server or CDN answers AI bots differently. Owner to confirm from logs.")
-    return 0
+    for t in tool:
+        print(f"tool error: {t}")
+    return 2 if tool else 0
 
 
 def selftest():
@@ -297,6 +303,30 @@ def selftest():
     c.eq("same page -> no flags", compare(ren, ren)["flags"], [])
     c.eq("challenge page flagged", [k for k, _ in compare(ren, raw)["flags"]],
          ["less_rendered", "canonical"])
+
+    old = os.environ.get("CHROME")
+    try:
+        os.environ["CHROME"] = "/nonexistent/chrome"
+        c.eq("CHROME set to a missing file: no Chrome, no search in PATH", (find_chrome(), find_chrome("/no/such")),
+             (None, None))
+
+        class Fake:
+            def get(self, url):
+                return (200, url, "User-agent: *\nAllow: /\n") if url.endswith("/robots.txt") else (200, url, ren)
+        real, out = globals()["Fetcher"], []
+        globals()["Fetcher"] = Fake
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            out = [main(["https://ex.test/"]), main(["https://ex.test/", "--no-render"])]
+        globals()["Fetcher"] = real
+        c.eq("no Chrome -> exit 2 and a tool-error line; --no-render on purpose -> exit 0",
+             (out, buf.getvalue().count("tool error: https://ex.test/: not compared, no Chrome found")), ([2, 0], 1))
+    finally:
+        if old is None:
+            os.environ.pop("CHROME", None)
+        else:
+            os.environ["CHROME"] = old
     return c.done()
 
 

@@ -31,15 +31,24 @@ def locs(xml):
     return [htmllib.unescape(u.strip()) for u in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", xml)]
 
 
-def sitemap_urls(url, fetcher, depth=0):
-    """Page URLs from a sitemap or sitemap index (nested indexes up to 3 levels)."""
+def sitemap_urls(url, fetcher, depth=0, seen=None):
+    """Page URLs from a sitemap or sitemap index (nested indexes up to 3 levels).
+    seen: optional list that collects (sitemap url, HTTP status) for every sitemap fetched."""
     status, _, xml = fetcher.get(url)
+    if seen is not None:
+        seen.append((url, status))
     if status != 200:
         print(f"sitemap {url}: HTTP {status}", file=sys.stderr)
         return []
     if "<sitemapindex" in xml and depth < 3:
-        return [u for part in locs(xml) for u in sitemap_urls(part, fetcher, depth + 1)]
+        return [u for part in locs(xml) for u in sitemap_urls(part, fetcher, depth + 1, seen)]
     return locs(xml)
+
+
+def no_pages(seen):
+    """Why a sitemap gave 0 pages, with the HTTP codes."""
+    bad = [f"{u}: HTTP {st}" for u, st in seen if st != 200]
+    return "0 pages from the sitemap: " + ("; ".join(bad) if bad else "no <loc> in it")
 
 
 def article_dates(html):
@@ -151,21 +160,32 @@ def selftest():
     every = summary(rows, every=True)
     c.eq("every=True: all 10 issue types, the empty ones as []",
          (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (10, True, []))
+    import contextlib
+    import io
+    site["https://e.test/empty.xml"] = "<urlset></urlset>"
+    with contextlib.redirect_stdout(io.StringIO()) as buf, contextlib.redirect_stderr(io.StringIO()):
+        codes = [main(["--sitemap", u, "/nonexistent/x.csv"], f)
+                 for u in ("https://e.test/missing.xml", "https://e.test/empty.xml")]
+    c.eq("0 pages from the sitemap -> exit 1 with the reason (HTTP code or no <loc>)",
+         (codes, "0 pages from the sitemap: https://e.test/missing.xml: HTTP 404" in buf.getvalue(),
+          "0 pages from the sitemap: no <loc> in it" in buf.getvalue()), ([1, 1], True, True))
     return c.done()
 
 
-if __name__ == "__main__":
-    a = sys.argv[1:]
-    if a == ["--selftest"]:
-        sys.exit(selftest())
+def main(a, fetcher=None):
+    """Exit code 1 when there are no pages to crawl (a sitemap that gave nothing is not a healthy site)."""
     opt = lambda n, d: a[a.index(n) + 1] if n in a else d  # noqa: E731
-    fetcher = Fetcher(delay=float(opt("--delay", "1.0")))
+    fetcher = fetcher or Fetcher(delay=float(opt("--delay", "1.0")))
+    seen = []
     if "--sitemap" in a:
-        urls, out = sitemap_urls(opt("--sitemap", ""), fetcher), a[a.index("--sitemap") + 2]
+        urls, out = sitemap_urls(opt("--sitemap", ""), fetcher, seen=seen), a[a.index("--sitemap") + 2]
     else:
         urls = [u.strip() for u in open(opt("--urls", "")) if u.strip() and not u.startswith("#")]
         out = a[a.index("--urls") + 2]
     urls = list(dict.fromkeys(urls))[: int(opt("--limit", "100000"))]
+    if not urls:
+        print(no_pages(seen) if seen else "0 pages: the URL list is empty")
+        return 1
     rows = crawl(urls, out, fetcher)
     print(f"{len(rows)} pages -> {out}\n\nissue candidates (pages):")
     issues = summary(rows, every=True)
@@ -177,3 +197,11 @@ if __name__ == "__main__":
             print(f"  {x}")
         if len(items) > 10:
             print(f"  ... {len(items) - 10} more in {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a == ["--selftest"]:
+        sys.exit(selftest())
+    sys.exit(main(a))
