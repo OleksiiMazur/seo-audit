@@ -50,7 +50,7 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
 | `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 21 |
-| `ai_citations.py` | Does AI search cite the site, only read it, or name it? Spending cap per run | 8 |
+| `ai_citations.py` | Does AI search cite the site, only read it, or name it? N runs per query, output as shares (`cited 2 of 3`); spending cap checked before every run | 19 |
 | `links.py` | Outside the tasks: links by destination pattern from a Screaming Frog export; re-check a random sample live | 5 |
 | `trace_window.py` | Outside the tasks: which script hosts kept the main thread busy during a slow click (from a DevTools trace) | 3 |
 | `check_secrets.py` | Pre-commit guard: blocks keys and private words before they reach git history | 12 |
@@ -96,7 +96,7 @@ The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses
 
 - Outside-in only: no analytics, server logs or CMS access.
 - Whether a server or CDN blocks AI bots by User-Agent is not checked: that would mean pretending to be the bot. `ai_access.py` checks robots.txt and the HTML; the logs answer the rest.
-- AI-search results are a sample (one run per query, API model, not the ChatGPT app). Perplexity, Gemini and Google AI Overviews need a logged-in browser and are not automated here.
+- AI-search results are a sample: 3 runs per query by default (`--runs`), the API model, not the ChatGPT app. 5 queries × 3 runs cost about $0.60; `--max-usd` (default 2) caps each AI-search step, worst case 5 × 3 × $0.10 = $1.50. Perplexity and the Gemini API are not covered; Google AI Overviews and AI Mode are a separate manual check in a browser (`.claude/skills/seo-audit/ai-overviews.md`).
 - No Ahrefs/Semrush: backlink and keyword-volume data need paid API access.
 
 ## Adding a step

@@ -3,7 +3,7 @@
 
   run.py speed <url> [...]
   run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...]
-  run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--max-usd 1]]
+  run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--runs 3] [--max-usd 2]]
   run.py gsc   --site <sc-domain:example.com | https://example.com/>
   run.py recheck <out/.../report.md>
   run.py verify  <out/.../report.md>
@@ -13,8 +13,9 @@ What each task runs, always in this order:
   speed    psi.py (real users, CrUX p75; lab median of 3; heaviest files), then page.py per URL
   tech     crawl.py (one row per page, issue candidates), then template_compare.py (only with --template)
   ai       ai_access.py (robots.txt per bot; the page without JavaScript vs rendered),
-           then ai_citations.py (only with --queries), then the same with --force-search for the
-           queries the model answered from memory. --max-usd caps each of the two AI-search steps.
+           then ai_citations.py (only with --queries; --runs requests per query, output "cited k of N"),
+           then the same with --force-search for the queries the model did not search in any run.
+           --max-usd caps each of the two AI-search steps.
   gsc      gsc.py perf by page, perf by query, opportunities
   recheck  the task of an earlier report with the same inputs, plus "What changed" per step
 
@@ -59,8 +60,9 @@ NOT_CHECKED = {
              "counts, plus one made-up address per site."],
     "ai": ["Whether the server or CDN blocks AI bots by User-Agent: checking it means pretending to be the bot. "
            "Owner to confirm from server or CDN logs.",
-           "AI search other than OpenAI (Perplexity, Gemini, Google AI Overviews). "
-           "One run per query; the API model is not the ChatGPT app."],
+           "Google AI Overviews / AI Mode: not checked by this task; separate manual check in ai-overviews.md.",
+           "AI search other than OpenAI (Perplexity, Gemini API). A few runs per query are a sample, not a share "
+           "of all answers; the API model is not the ChatGPT app."],
     "gsc": ["Index status per URL (`gsc.py inspect`).", "Anything outside Search Console: analytics, conversions."],
 }
 MAX_LINES = 200
@@ -83,7 +85,8 @@ def parse(argv):
     p.add_argument("--target")
     p.add_argument("--name")
     p.add_argument("--country", help="market the queries are about (DE, US...); required with --queries")
-    p.add_argument("--max-usd", default="1")
+    p.add_argument("--runs", type=int, default=3, help="independent requests per query (default 3)")
+    p.add_argument("--max-usd", default="2")
     p = sub.add_parser("gsc")
     p.add_argument("--site", required=True)
     for name in ("speed", "tech", "ai", "gsc"):
@@ -128,7 +131,7 @@ def steps(a, d):
                 step("templates", "Text shared by pages of one template", "template_compare.py",
                      [a.template] if a.template else [], None if a.template else "not run: no --template given")]
     if a.task == "ai":
-        base = ["--target", a.target or host(a), "--country", a.country, "--max-usd", a.max_usd]
+        base = ["--target", a.target or host(a), "--country", a.country, "--runs", str(a.runs), "--max-usd", a.max_usd]
         base += ["--name", a.name] if a.name else []
         no_q = None if a.queries else "not run: no --queries given"
         return [step("access", "AI-bot access: robots.txt per bot, the page without JavaScript vs rendered",
@@ -147,13 +150,27 @@ def steps(a, d):
     raise ValueError(a.task)
 
 
+def by_query(rows):
+    """results.csv rows (one per run; old reports: one per query) -> {n: [rows]} in query order."""
+    out = {}
+    for r in rows:
+        out.setdefault(r["n"], []).append(r)
+    return out
+
+
 def forced(d, base):
-    """Second AI-search pass: only the queries where the model did not search."""
+    """Second AI-search pass: only the queries where the model searched in none of the answered runs.
+    Searched at least once: the citation data is there already, a forced repeat would only double the cost."""
     res = d / "ai" / "results.csv"
     if not res.exists():
         return [], "not run: the previous step wrote no results"
     with open(res, encoding="utf-8") as f:
-        qs = [r["query"] for r in csv.DictReader(f) if r["searched"] == "False"]
+        groups = by_query(list(csv.DictReader(f)))
+    qs = []
+    for rs in groups.values():
+        ok = [r for r in rs if not r.get("error")]
+        if ok and all(r["searched"] == "False" for r in ok):
+            qs.append(rs[0]["query"])
     if not qs:
         return [], "not needed: the model searched for every query"
     qf = d / "no-search-queries.txt"
@@ -190,21 +207,36 @@ def page_summary(runs):
 
 
 def citations_summary(runs):
-    """ai_citations.py results.csv -> one row per query: searched, cited, consulted only, named."""
+    """ai_citations.py results.csv -> one row per query: shares k of N over the answered runs, the pages
+    consulted but not cited, the cited domains with counts; cost from the rows (the step output has none)."""
     cmd, out = runs[0]
     res = Path(str(cmd[1])) / "results.csv"
     if not res.exists():
         return fence(out)
     with open(res, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    yn = lambda v: {"True": "yes", "False": "no"}.get(v, v or "-")  # noqa: E731
     cell = lambda v: (v or "-").replace("|", "\\|")  # noqa: E731
-    table = md_table(["#", "query", "searched", "cited", "consulted, not cited", "named", "cited domains"],
-                     [[r["n"], cell(r["query"]), "error: " + cell(r["error"])[:60] if r.get("error") else yn(r["searched"]),
-                       yn(r["cited"]), cell(r["consulted_only"]), yn(r["named"]), cell(r["cited_domains"])]
-                      for r in rows])
-    tail = [x for x in out.splitlines() if x.startswith(("total ", "STOP "))]
-    return "\n".join([table, ""] + tail)
+    table = []
+    for n, rs in by_query(rows).items():
+        ok = [r for r in rs if not r.get("error")]
+        k = lambda col: f"{sum(1 for r in ok if r.get(col) == 'True')} of {len(ok)}"  # noqa: E731
+        pages = list(dict.fromkeys(u for r in ok for u in r.get("consulted_only", "").split()))
+        doms = {}
+        for r in ok:
+            for dm in r.get("cited_domains", "").split():
+                doms[dm] = doms.get(dm, 0) + 1
+        top = sorted(doms.items(), key=lambda x: (-x[1], x[0]))
+        errs = [r["error"] for r in rs if r.get("error")]
+        searched = k("searched") + (f"; error: {cell(errs[0])[:60]}" if errs else "") if ok else \
+            "error: " + cell(errs[0])[:60]
+        consulted = k("consulted") if ok and "consulted" in ok[0] else "-"
+        table.append([n, cell(rs[0]["query"]), searched, k("cited") if ok else "-", consulted,
+                      cell(" ".join(pages)), k("named") if ok else "-",
+                      cell(", ".join(f"{dm} {c}" for dm, c in top[:5]) + (f", +{len(top) - 5}" if len(top) > 5 else ""))])
+    usd = sum(float(r.get("usd") or 0) for r in rows)
+    head = ["#", "query", "searched", "cited", "consulted", "consulted, not cited", "named", "cited domains (runs)"]
+    tail = [x for x in out.splitlines() if x.startswith(("STOP ", "stopped:")) or " runs answered " in x]
+    return "\n".join([md_table(head, table), ""] + tail + [f"total ${usd:.3f}"])
 
 
 def show(x):
@@ -529,7 +561,8 @@ def selftest():
         t = Path(tmp)
         ai = steps(A("ai", "https://www.ex.test/", "--queries", "q.txt", "--name", "Ex", "--country", "US"), t)
         c.eq("ai: target from the URL, cap passed on", flat(ai[1])[0],
-             ["q.txt", f"{t}/ai", "--target", "ex.test", "--country", "US", "--max-usd", "1", "--name", "Ex"])
+             ["q.txt", f"{t}/ai", "--target", "ex.test", "--country", "US", "--runs", "3", "--max-usd", "2",
+              "--name", "Ex"])
         c.eq("forced pass before any results", ai[2]["later"](), ([], "not run: the previous step wrote no results"))
         (t / "ai").mkdir()
         rows = "n,query,searched\n1,alpha,True\n2,beta,False\n3,gamma,\n4,delta,False\n"
@@ -544,10 +577,31 @@ def selftest():
             "n,query,searched,cited,cited_urls,consulted_only,named,n_cited,cited_domains,usd,error\n"
             "1,a | b,True,False,,https://ex.test/x,False,2,o.test p.test,0.04,\n"
             "2,c,,,,,,,,,HTTP 500\n", encoding="utf-8")
-        c.eq("citations table: consulted-not-cited shown, pipe escaped, error in place of searched",
-             citations_summary([(["q.txt", t / "ai"], "[1] ...\ntotal $0.040; 2 rows -> x\n")]).splitlines()[2:],
-             ["| 1 | a \\| b | yes | no | https://ex.test/x | no | o.test p.test |",
-              "| 2 | c | error: HTTP 500 | - | - | - | - |", "", "total $0.040; 2 rows -> x"])
+        c.eq("citations table, an earlier report (one row per query, no consulted column): still readable",
+             citations_summary([(["q.txt", t / "ai"], "[1] ...\n")]).splitlines()[2:],
+             ["| 1 | a \\| b | 1 of 1 | 0 of 1 | - | https://ex.test/x | 0 of 1 | o.test 1, p.test 1 |",
+              "| 2 | c | error: HTTP 500 | - | - | - | - | - |", "", "total $0.040"])
+        h = "n,run,query,searched,cited,cited_urls,consulted,consulted_only,named,n_cited,cited_domains,usd,error\n"
+        (t / "ai" / "results.csv").write_text(
+            h + "1,1,once,True,True,https://ex.test/a,True,,False,2,ex.test o.test,0.03,\n"
+                "1,2,once,False,False,,False,,False,0,,0.01,\n"
+                "1,3,once,True,False,,True,https://ex.test/b,True,1,o.test,0.03,\n"
+                "2,1,never,False,False,,False,,False,0,,0.01,\n"
+                "2,2,never,,,,,,,,,,HTTP 500\n"
+                "2,3,never,False,False,,False,,False,0,,0.01,\n"
+                "3,1,broken,,,,,,,,,,timeout\n", encoding="utf-8")
+        cmds, skip = ai[2]["later"]()
+        c.eq("3 runs: forced only where no answered run searched (1 of 3 searched -> no; only errors -> no)",
+             ((t / "no-search-queries.txt").read_text(), skip), ("never\n", None))
+        # by hand: query 1 answered 3, searched 2, cited 1, consulted 2, named 1; o.test in 2 runs, ex.test in 1;
+        # query 2 answered 2 of 3 (one error); query 3 only an error; total 0.03+0.01+0.03+0.01+0.01 = 0.09
+        c.eq("citations table with 3 runs: shares over the answered runs, domains with counts, cost from the rows",
+             citations_summary([(["q.txt", t / "ai"], "[1] 'once': ...\n5 of 9 runs answered (3 queries x 3)\n")]
+                               ).splitlines()[2:],
+             ["| 1 | once | 2 of 3 | 1 of 3 | 2 of 3 | https://ex.test/b | 1 of 3 | o.test 2, ex.test 1 |",
+              "| 2 | never | 0 of 2; error: HTTP 500 | 0 of 2 | 0 of 2 | - | 0 of 2 | - |",
+              "| 3 | broken | error: timeout | - | - | - | - | - |", "",
+              "5 of 9 runs answered (3 queries x 3)", "total $0.090"])
 
     class R:
         def __init__(self, code, out, err=""):

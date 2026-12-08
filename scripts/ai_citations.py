@@ -2,20 +2,26 @@
 """AI-search sample: when an OpenAI model searches the web, does it cite your domain?
 
   ai_citations.py <queries.txt> <out_dir> --target example.com [--name Brand] [--model M]
-                  [--max-usd 2.0] [--country US] [--force-search]
+                  [--max-usd 2.0] [--country US] [--runs 1] [--force-search]
   ai_citations.py --selftest
 
-One request per query (Responses API + web_search tool, no instructions, store=False).
-Per query it records three different things:
+N independent requests per query (--runs; Responses API + web_search tool, no instructions, store=False).
+Per query it counts, out of the answered runs (a run counts once, however many pages):
   cited     - your URL is in the answer's citations (url_citation annotations);
-  consulted - the model opened your page but cited someone else (web_search_call sources);
+  consulted - your page is among the search sources the model got (web_search_call sources), cited or not;
   named     - your brand is mentioned in the answer text.
-"Consulted, not cited" pages are the best GEO material: the model found them and still preferred another source.
+results.csv also lists per run the pages consulted but not cited (consulted_only). They are the best GEO
+material: the model found them and still preferred another source.
 --force-search makes the model search even when it would answer from memory (tool_choice=required);
 a model that answers from memory cites nobody, which is a finding in itself.
-Writes <out_dir>/raw/NN.json (full responses) and <out_dir>/results.csv. Stops before --max-usd.
+Output (what run.py recheck compares) holds only the shares per query, e.g. "cited 2 of 3": one run more or
+less, other cited domains or another price are noise, not a change. The rest goes to files:
+  <out_dir>/raw/NN-R.json     full response of query NN, run R
+  <out_dir>/results.csv       one row per run (column run), with cost and cited domains
+  <out_dir>/cited-domains.txt cited domains per query with "k of N"; not compared by recheck
+Stops before --max-usd (checked before every run).
 
-A sample, not a metric: one run per query, and the API model is not the ChatGPT app.
+A sample, not a metric: a few runs per query, and the API model is not the ChatGPT app.
 Key: $OPENAI_API_KEY or <key folder>/openai-key (README, "Keys").
 """
 import csv
@@ -158,54 +164,97 @@ def read_queries(qfile):
     return [q.strip() for q in open(qfile, encoding="utf-8") if q.strip() and not q.startswith("#")]
 
 
-def run(qfile, out_dir, model, max_usd, country, force=False, name=None, asker=ask, key=None):
-    """Exit code: 0 = ran (some queries may have failed, the summary says how many);
-    1 = every query failed, or the credits ran out mid-run (paid results are kept)."""
+def share(rows, key):
+    """'k of N' over the answered runs of one query."""
+    ok = [r for r in rows if not r.get("error")]
+    return f"{sum(1 for r in ok if r[key])} of {len(ok)}"
+
+
+def query_line(i, q, rows, planned):
+    """The output line of one query: shares only, so a recheck sees a change only when a share moves."""
+    ok = [r for r in rows if not r.get("error")]
+    parts = [f"searched {share(rows, 'searched')}", f"cited {share(rows, 'cited')}",
+             f"consulted {share(rows, 'consulted')}", f"named {share(rows, 'named')}"]
+    if len(ok) < len(rows):
+        parts.append(f"failed {len(rows) - len(ok)}")
+    if len(rows) < planned:
+        parts.append(f"stopped after {len(rows)} of {planned} runs")
+    return f"[{i}] {q!r}: " + ", ".join(parts)
+
+
+def domain_counts(rows):
+    """Cited domains of one query with in how many answered runs each was cited, most first."""
+    ok = [r for r in rows if not r.get("error")]
+    n = {}
+    for r in ok:
+        for dm in r["cited_domains"].split():
+            n[dm] = n.get(dm, 0) + 1
+    return [f"{dm}  {k} of {len(ok)}" for dm, k in sorted(n.items(), key=lambda x: (-x[1], x[0]))]
+
+
+def run(qfile, out_dir, model, max_usd, country, force=False, name=None, asker=ask, key=None, runs=1):
+    """Exit code: 0 = ran (some runs may have failed, the output says how many);
+    1 = every run failed, or the credits ran out mid-run (paid results are kept)."""
     if model not in PRICES:
         raise SystemExit(f"STOP: no price for {model}")
     queries = read_queries(qfile)
     key = key or read_key("openai-key", "OPENAI_API_KEY")
     os.makedirs(os.path.join(out_dir, "raw"), exist_ok=True)
-    total, rows, stopped = 0.0, [], None
+    total, rows, stopped, capped, domains = 0.0, [], None, False, []
     for i, q in enumerate(queries, 1):
-        if not fits(total, max_usd):
-            print(f"STOP before query {i}: spent ${total:.3f}, cap ${max_usd}")
-            break
-        try:
-            resp = asker(q, model, country, key, force)
-        except Exception as e:  # noqa: BLE001
-            if quota_error(e):
-                stopped = f"stopped: OpenAI credits ran out after {i - 1} of {len(queries)} queries"
+        qrows = []
+        for r in range(1, runs + 1):
+            if not fits(total, max_usd):
+                print(f"STOP before query {i}, run {r}: the ${max_usd:g} cap "
+                      f"(worst case ${EST_PER_QUERY:.2f} a run)")
+                capped = True
                 break
-            print(f"[{i}] ERR {e}")
-            rows.append({"n": i, "query": q, "error": str(e)})
-            continue
-        json.dump(resp, open(os.path.join(out_dir, "raw", f"{i:02d}.json"), "w"), indent=1)
-        p = parse(resp, name)
-        usd = cost(resp, model)
-        total += usd
-        rows.append({"n": i, "query": q, "searched": any(o.get("type") == "web_search_call" for o in resp.get("output", [])),
-                     "cited": len(p["target_cited"]) > 0, "cited_urls": " ".join(p["target_cited"]),
-                     "consulted_only": " ".join(u for u in p["target_consulted"] if u not in p["target_cited"]),
-                     "named": p["target_named"], "n_cited": len(p["cited"]),
-                     "cited_domains": " ".join(p["cited_domains"]), "usd": round(usd, 4), "error": ""})
-        print(f"[{i}] {q!r}: {TARGET} cited={bool(p['target_cited'])} named={p['target_named']} "
-              f"cited={len(p['cited'])} ${usd:.3f}")
-    keys = ["n", "query", "searched", "cited", "cited_urls", "consulted_only", "named",
+            try:
+                resp = asker(q, model, country, key, force)
+            except Exception as e:  # noqa: BLE001
+                if quota_error(e):
+                    stopped = (f"stopped: OpenAI credits ran out at query {i}, run {r}; "
+                               f"{sum(1 for x in rows + qrows if not x.get('error'))} runs answered")
+                    break
+                qrows.append({"n": i, "run": r, "query": q, "error": str(e)})
+                continue
+            json.dump(resp, open(os.path.join(out_dir, "raw", f"{i:02d}-{r}.json"), "w"), indent=1)
+            p = parse(resp, name)
+            usd = cost(resp, model)
+            total += usd
+            qrows.append({"n": i, "run": r, "query": q,
+                          "searched": any(o.get("type") == "web_search_call" for o in resp.get("output", [])),
+                          "cited": len(p["target_cited"]) > 0, "cited_urls": " ".join(p["target_cited"]),
+                          "consulted": len(p["target_consulted"]) > 0,
+                          "consulted_only": " ".join(u for u in p["target_consulted"] if u not in p["target_cited"]),
+                          "named": p["target_named"], "n_cited": len(p["cited"]),
+                          "cited_domains": " ".join(p["cited_domains"]), "usd": round(usd, 4), "error": ""})
+        if qrows:
+            print(query_line(i, q, qrows, runs))
+            for x in qrows:
+                if x.get("error"):
+                    print(f"  run {x['run']}: ERR {x['error']}")
+            domains += [f"[{i}] {q}"] + [f"  {x}" for x in domain_counts(qrows)] + [""]
+        rows += qrows
+        if stopped or capped:
+            break
+    keys = ["n", "run", "query", "searched", "cited", "cited_urls", "consulted", "consulted_only", "named",
             "n_cited", "cited_domains", "usd", "error"]
     with open(os.path.join(out_dir, "results.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         for r in rows:
             w.writerow({k: r.get(k, "") for k in keys})
-    print(f"total ${total:.3f}; {len(rows)} rows -> {out_dir}/results.csv")
+    Path(out_dir, "cited-domains.txt").write_text("\n".join(domains), encoding="utf-8")
+    answered = sum(1 for r in rows if not r.get("error"))
+    print(f"{answered} of {len(queries) * runs} runs answered ({len(queries)} queries x {runs})")
     if total > 0:
-        ledger_add("forced" if force else "cited", sum(1 for r in rows if not r.get("error")), total)
-    failed = sum(1 for r in rows if r.get("error"))
+        ledger_add("forced" if force else "cited", answered, total)
+    failed = len(rows) - answered
     if stopped:
         print(stopped)
     elif failed:
-        print(f"{failed} of {len(rows)} queries failed")
+        print(f"{failed} of {len(rows)} runs failed")
     return 1 if stopped or (rows and failed == len(rows)) else 0
 
 
@@ -262,20 +311,58 @@ def selftest():
                 code = run(str(qf), tmp, "gpt-6.1-terra", 10, "US", asker=asker(fail_at, error), key="test")
             return code, buf.getvalue(), sorted(x.name for x in (Path(tmp) / "raw").iterdir())
         code, out, _ = go({1, 2, 3, 4, 5})
-        c.eq("every query failed -> exit 1", (code, "5 of 5 queries failed" in out), (1, True))
+        c.eq("every run failed -> exit 1", (code, "5 of 5 runs failed" in out), (1, True))
         code, out, _ = go({3})
-        c.eq("1 of 5 failed -> exit 0 and a summary line", (code, "1 of 5 queries failed" in out), (0, True))
+        c.eq("1 of 5 failed -> exit 0 and a summary line", (code, "1 of 5 runs failed" in out), (0, True))
         for f in (Path(tmp) / "raw").iterdir():
             f.unlink()
         code, out, raw = go({2, 3, 4, 5}, lambda: http(429, "insufficient_quota"))
         c.eq("credits ran out at query 2: 1 result kept, nothing more asked, exit 1",
-             (code, "stopped: OpenAI credits ran out after 1 of 5 queries" in out, raw, "[3]" in out),
-             (1, True, ["01.json"], False))
+             (code, "stopped: OpenAI credits ran out at query 2, run 1; 1 runs answered" in out, raw, "[3]" in out),
+             (1, True, ["01-1.json"], False))
         c.eq("a 429 rate limit is not 'credits ran out'", quota_error(http(429, "rate_limit_exceeded")), False)
         led = Path(tmp) / "keys" / "ledger" / "openai-ledger.csv"
         c.eq("ledger: time, step, queries, USD; no query text, no site",
              [ln.split(",")[1:] for ln in led.read_text().splitlines()][:1], [["cited", "4", "0.0924"]])  # run 2: 4 answered x 0.0231
         c.eq("ledger lives in the ledger/ subfolder, not in the key folder root", led.parent.name, "ledger")
+        other = {**sample, "output": [sample["output"][0], {"type": "message", "content": [{
+            "type": "output_text", "text": "Novels vary.", "annotations": [
+                {"type": "url_citation", "url": "https://third.net/a"}]}]}]}
+
+        def seq(*resps):
+            it = iter(resps)
+            return lambda *a: next(it)
+
+        def go3(asker, qtext="q1\n", cap=10, runs=3):
+            qf.write_text(qtext, encoding="utf-8")
+            for f in (Path(tmp) / "raw").iterdir():
+                f.unlink()
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                code = run(str(qf), tmp, "gpt-6.1-terra", cap, "US", asker=asker, key="test", runs=runs, name="Example")
+            return code, buf.getvalue(), (Path(tmp) / "cited-domains.txt").read_text(encoding="utf-8")
+        # by hand: runs 1 and 3 cite blog.example.com, run 2 cites only third.net; every run searched;
+        # consulted (the target among the search sources): all 3, example.com/guide; named: runs 1 and 3
+        code, out, doms = go3(seq(sample, other, sample))
+        c.eq("3 runs of one query -> shares k of 3 in the output",
+             out.splitlines()[0], "[1] 'q1': searched 3 of 3, cited 2 of 3, consulted 3 of 3, named 2 of 3")
+        c.eq("cited domains with counts in their own file, not in the output",
+             (doms.splitlines(), "other.org" in out, "$" in out),
+             (["[1] q1", "  blog.example.com  2 of 3", "  other.org  2 of 3", "  third.net  1 of 3"], False, False))
+        # by hand: $0.0231 a run, worst case $0.10 checked before each run, cap $0.14 in cents:
+        # before run 1: 0 + 10 <= 14; run 2: 2.31 + 10 <= 14; run 3: 4.62 + 10 > 14 -> stop, query 2 never asked
+        code, out, _ = go3(lambda *a: sample, "q1\nq2\n", cap=0.14)
+        c.eq("cap reached in the middle of the repeats: shares of the runs done, stop named, next query not asked",
+             (out.splitlines()[:2], "[2]" in out, sorted(x.name for x in (Path(tmp) / "raw").iterdir())),
+             (["STOP before query 1, run 3: the $0.14 cap (worst case $0.10 a run)",
+               "[1] 'q1': searched 2 of 2, cited 2 of 2, consulted 2 of 2, named 2 of 2, "
+               "stopped after 2 of 3 runs"], False, ["01-1.json", "01-2.json"]))
+        _, out1, doms1 = go3(seq(sample, other, other))
+        third = {**other, "output": [sample["output"][0], {"type": "message", "content": [{
+            "type": "output_text", "text": "Novels vary.", "annotations": [
+                {"type": "url_citation", "url": "https://fourth.io/b"}]}]}]}
+        _, out2, doms2 = go3(seq(third, sample, third))
+        c.eq("recheck: cited 1 of 3 both times, other domains -> the compared output is the same",
+             (out1 == out2, doms1 == doms2, "cited 1 of 3" in out1), (True, False, True))
     c.eq("cap 0.3 at 0.10 each: 3 queries fit (cents, not floats)",
          [fits(x / 10, 0.3) for x in range(4)], [True, True, True, False])
     if old_keys is None:
@@ -294,4 +381,4 @@ if __name__ == "__main__":
     if not TARGET:
         sys.exit("--target example.com is required")
     sys.exit(run(a[0], a[1], opt("--model", "gpt-6.1-terra"), float(opt("--max-usd", "2.0")), opt("--country", "US"),
-                 "--force-search" in a, opt("--name", None)))
+                 "--force-search" in a, opt("--name", None), runs=int(opt("--runs", "1"))))
