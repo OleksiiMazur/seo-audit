@@ -42,6 +42,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from common import FIXTURES, Checks  # noqa: E402
+import preflight  # noqa: E402
 
 TITLES = {"speed": "Speed", "tech": "Technical state", "ai": "AI visibility", "gsc": "Search Console"}
 NOT_CHECKED = {
@@ -78,6 +79,9 @@ def parse(argv):
     p.add_argument("--max-usd", default="1")
     p = sub.add_parser("gsc")
     p.add_argument("--site", required=True)
+    for name in ("speed", "tech", "ai", "gsc"):
+        sub.choices[name].add_argument("--preflight", action="store_true",
+                                       help="only the preflight: are keys, access, Chrome and the site ready")
     p = sub.add_parser("recheck")
     p.add_argument("report")
     return ap.parse_args(argv)
@@ -285,12 +289,13 @@ def at_root(argv):
             for x in argv]
 
 
-def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()):
+def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=(), pre_row="not run"):
     run_line = {"argv": argv, **({"inputs": inputs} if inputs else {})}
     L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps(run_line)} -->", "",
          "| | |", "|---|---|",
          f"| Reproduce | `python3 -I scripts/run.py {' '.join(show(x) for x in argv)}` |",
          f"| Self-tests | {'failed: ' + ', '.join(sorted(failed)) + ' (their steps are dropped)' if failed else 'all passed'} |",
+         f"| Preflight | {pre_row} |",
          f"| Full output | `{show(d)}/` |"]
     if since:
         L.append(f"| Re-check of | `{show(since[0])}` |")
@@ -316,7 +321,10 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
     return "\n".join(L)
 
 
-def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lambda m: print(m, file=sys.stderr)):
+def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lambda m: print(m, file=sys.stderr),
+            pre=None):
+    """pre(a) -> preflight results; default: the real checks (network)."""
+    pre = pre or preflight.checks
     a, old, before = parse(at_root(argv)), None, {}
     if a.task == "recheck":
         old = Path(a.report)
@@ -326,17 +334,32 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
         argv, before = json.loads(m[1])["argv"], json.loads(m[1]).get("inputs", {})
     argv = portable(argv, log)
     a = parse(at_root(argv))
+    if getattr(a, "preflight", False):
+        res = pre(a)
+        for t, lv, m in res:
+            log(f"{lv:<8} {t}: {m}")
+        log(f"preflight: {preflight.row(res)}")
+        return (1 if any(lv == "problem" for _, lv, _ in res) else 0), None
     today = today or datetime.date.today().isoformat()
     d = new_dir(base / host(a), today, a.task + ("-recheck" if old else ""))
     failed = selftests(runner)
     log(f"self-tests: {'failed ' + ', '.join(sorted(failed)) if failed else 'all passed'}")
-    results, bad = [], False
+    if failed & {"preflight.py", "*"}:
+        res, pre_row = [], "not run: preflight.py failed its self-test"
+    else:
+        res = pre(a)
+        pre_row = preflight.row(res)
+    log(f"preflight: {pre_row}")
+    blk = preflight.blocked(res)
+    results, bad = [], any(lv == "problem" for _, lv, _ in res)
     for i, st in enumerate(steps(a, d), 1):
         cmds, skip = st["cmds"], st["skip"]
         if not skip and st["later"]:
             cmds, skip = st["later"]()
         if not skip and failed & {st["script"], "*"}:
             skip, bad = f"dropped: {st['script']} failed its self-test", True
+        if not skip and st["script"] in blk:
+            skip = blk[st["script"]]
         runs, codes, shown, raw = [], [], [], []
         for c in [] if skip else cmds:
             shown.append(f"python3 -I scripts/{st['script']} " + " ".join(show(x) for x in c))
@@ -356,13 +379,14 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
     if old:
         m = re.match(r"\d{4}-\d{2}-\d{2}", old.parent.name)
         since = (old, m[0] if m else old.parent.name, changes(old.parent, d, results))
-    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved), encoding="utf-8")
+    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved, pre_row), encoding="utf-8")
     log(f"report: {show(d / 'report.md')}")
     return (1 if bad else 0), d
 
 
 def selftest():
     c = Checks()
+    ex = lambda *x, **k: execute(*x, **{"pre": lambda a: [], **k})  # noqa: E731 - no network in self-tests
     A = lambda *x: parse(list(x))  # noqa: E731
     flat = lambda st: [[str(x) for x in cmd] for cmd in st["cmds"]]  # noqa: E731
     o = Path("/o")
@@ -433,7 +457,7 @@ def selftest():
     quiet = lambda m: None  # noqa: E731
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
-        code, d = execute(["speed", "https://ex.test/"], t, "2026-12-04", fake(1, fail="psi.py"), quiet)
+        code, d = ex(["speed", "https://ex.test/"], t, "2026-12-04", fake(1, fail="psi.py"), quiet)
         rep = (d / "report.md").read_text()
         c.eq("failed self-test: its step dropped, the rest runs, exit 1",
              (code, d.name, [x for x in rep.splitlines() if x.startswith("#")]),
@@ -453,27 +477,39 @@ def selftest():
              page_summary([(["https://x.test/p/"], json.dumps(distinct))]).splitlines()[2],
              "| /p/ | 1 | 2 | 3 | 4 | 5 | 6 | no | 7 |")
 
-        _, d1 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
-        _, d2 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-05", fake(17), quiet)
+        _, d1 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
+        _, d2 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-05", fake(17), quiet)
         mask = lambda p: re.sub(r"\d+", "#", (p / "report.md").read_text())  # noqa: E731
         c.eq("same task, same inputs, other numbers: the same report with numbers masked", mask(d1), mask(d2))
-        _, d3 = execute(["recheck", str(d1 / "report.md")], t, "2026-12-06", fake(7), quiet)
+        _, d3 = ex(["recheck", str(d1 / "report.md")], t, "2026-12-06", fake(7), quiet)
         rep = (d3 / "report.md").read_text()
         part = rep[rep.index("## What changed"):rep.index("## Findings")]
         c.eq("recheck: same inputs, changed lines per step, unchanged step says so",
              (d3.name, part.count("-clicks 4\n+clicks 7"), part.count("No change."),
               "## What changed since 2026-12-04" in part, "| Re-check of |" in rep),
              ("2026-12-06-gsc-recheck", 2, 1, True, True))
-        _, d4 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
+        _, d4 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
         c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
+
+        bad_key = lambda a: [("site", "ok", "x"), ("PSI", "problem", "no PageSpeed Insights key")]  # noqa: E731
+        code, d9 = ex(["speed", "https://ex.test/"], t, "2026-12-09", fake(1), quiet, pre=bad_key)
+        rep = (d9 / "report.md").read_text()
+        c.eq("preflight problem: its step stays with the reason, the rest runs, exit 1",
+             (code, "| Preflight | 1 problem: PSI: no PageSpeed Insights key |" in rep,
+              "Not run: preflight: PSI: no PageSpeed Insights key." in rep, "| / | 1 | 2 |" in rep),
+             (1, True, True, True))
+        before = sorted(x.name for x in (t / "ex.test").iterdir())
+        code, none = ex(["speed", "https://ex.test/", "--preflight"], t, "2026-12-09", fake(1), quiet, pre=bad_key)
+        c.eq("--preflight: only the checks, no output folder, exit 1 on a problem",
+             (code, none, sorted(x.name for x in (t / "ex.test").iterdir()) == before), (1, None, True))
 
         def text(out):
             def runner(cmd, **kw):
                 return fake(0)(cmd) if Path(cmd[2]).name == "selftest_all.py" else R(0, out)
             return runner
         narrow, wide = "page  pos\n----  ---\n/uk/  4.5\n", "page   pos\n----  ----\n/uk/   4.5\n"
-        _, d5 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-07", text(narrow), quiet)
-        _, d6 = execute(["recheck", str(d5 / "report.md")], t, "2026-12-08", text(wide), quiet)
+        _, d5 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-07", text(narrow), quiet)
+        _, d6 = ex(["recheck", str(d5 / "report.md")], t, "2026-12-08", text(wide), quiet)
         rep = (d6 / "report.md").read_text()
         part = rep[rep.index("## What changed"):rep.index("## Findings")]
         c.eq("recheck: a wider column with the same numbers is no change, plus a spacing line",
@@ -497,17 +533,17 @@ def selftest():
             if Path(cmd[2]).name == "ai_citations.py":
                 seen.append((Path(kw["cwd"]) / cmd[3]).is_file())
             return fake(0)(cmd, **kw)
-        _, d7 = execute(["ai", "https://ex.test/", "--queries", str(q)], t, "2026-12-07", files, quiet)
+        _, d7 = ex(["ai", "https://ex.test/", "--queries", str(q)], t, "2026-12-07", files, quiet)
         line = re.search(r"<!-- run.py .* -->", (d7 / "report.md").read_text())[0]
         here = Path.cwd()
         try:
             os.chdir(t)
-            execute(["recheck", str(d7 / "report.md")], t, "2026-12-08", files, quiet)
+            ex(["recheck", str(d7 / "report.md")], t, "2026-12-08", files, quiet)
         finally:
             os.chdir(here)
         same = (t / d7.parent.name / "2026-12-08-ai-recheck" / "report.md").read_text()
         q.write_text("alpha\nbeta\n", encoding="utf-8")
-        _, d8 = execute(["recheck", str(d7 / "report.md")], t, "2026-12-09", files, quiet)
+        _, d8 = ex(["recheck", str(d7 / "report.md")], t, "2026-12-09", files, quiet)
         c.eq("queries file edited between runs: the recheck header says so; unchanged file: no such row",
              ("| Inputs |" in same, "| Inputs | queries file changed since 2026-12-07 |" in (d8 / "report.md").read_text(),
               '"inputs": {"queries": "' in line), (False, True, True))
@@ -516,7 +552,7 @@ def selftest():
         bare = t / "final.md"
         bare.write_text("# Audit\n", encoding="utf-8")
         try:
-            execute(["recheck", str(bare)], t, "2026-12-08", files, quiet)
+            ex(["recheck", str(bare)], t, "2026-12-08", files, quiet)
             msg = None
         except SystemExit as e:
             msg = str(e.code)
