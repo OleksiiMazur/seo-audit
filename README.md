@@ -54,6 +54,7 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 | `links.py` | Outside the tasks: links by destination pattern from a Screaming Frog export; re-check a random sample live | 5 |
 | `trace_window.py` | Outside the tasks: which script hosts kept the main thread busy during a slow click (from a DevTools trace) | 3 |
 | `check_secrets.py` | Pre-commit guard: blocks keys and private words before they reach git history | 12 |
+| `guard_out.py` | Claude Code hook (`.claude/settings.json`): Edit and Write may not touch a run folder's raw output, only its `report.md` and `extra/` | 2 |
 
 ```bash
 python3 -I scripts/selftest_all.py          # run every self-test (a few seconds, no network)
