@@ -181,10 +181,48 @@ def openai_probe():
 def decide(left, plan_worst, plan_typical):
     """Same rule for every limited tool: below the typical plan -> problem; below the worst -> warning."""
     if left is None:
-        return "ok"
+        return "unknown"
     if left < plan_typical:
         return "problem"
     return "warning" if left < plan_worst else "ok"
+
+
+def probe(tool, a=None):
+    """connected, left (number or None = unknown), unit, source: the same shape for every limited tool."""
+    if tool == "OpenAI":
+        pr = openai_probe()
+        return {"connected": has_key("openai-key", "OPENAI_API_KEY"), **pr}
+    if tool == "PSI":
+        return {"connected": has_key("psi-key", "PSI_API_KEY"), "left": None, "unit": "requests/day",
+                "source": "unknown", "limit": PSI_PER_DAY}
+    if tool == "GSC":
+        path = Path(os.environ.get("GSC_SA_JSON") or key_file("gsc-sa.json"))
+        return {"connected": path.exists(), "left": None, "unit": "calls", "source": "unknown"}
+    raise ValueError(tool)
+
+
+def plan(tool, a):
+    """worst and typical use of this run, in the probe's unit."""
+    if tool == "OpenAI":
+        from ai_citations import read_queries
+        pl = openai_plan(len(read_queries(a.queries)), getattr(a, "runs", 1), float(a.max_usd),
+                         openai_probe()["typical"])
+        return {**pl, "unit": "USD"}
+    if tool == "PSI":
+        n = len(a.urls) * 3  # run.py speed: -r 3, mobile
+        return {"worst": n, "typical": n, "unit": "requests"}
+    if tool == "GSC":
+        return {"worst": GSC_CALLS, "typical": GSC_CALLS, "unit": "calls"}
+    raise ValueError(tool)
+
+
+def limits_cell(tool, pr, pl):
+    if tool == "OpenAI":
+        left = "balance unknown (no openai-balance file)" if pr["left"] is None else f"≈${pr['left']:.2f}"
+        return f"OpenAI {left}, plan ≤${pl['worst']:.2f} (typical ≈${pl['typical']:.2f})"
+    if tool == "PSI":
+        return f"PSI plan {pl['worst']} (limit ≈{pr['limit']:,}/day, used: unknown)"
+    return f"{tool} {pl['worst']} {pl['unit']}"
 
 
 def check_openai_money(qfile, runs, max_usd):
@@ -201,8 +239,7 @@ def check_openai_money(qfile, runs, max_usd):
                                          "top up or use fewer queries"))
     elif lv == "warning":
         out.append(("OpenAI", "warning", f"about ${pr['left']:.2f} left, the worst case is ${pl['worst']:.2f}"))
-    left = "balance unknown (no openai-balance file)" if pr["left"] is None else f"≈${pr['left']:.2f}"
-    return out, f"OpenAI {left}, plan ≤${pl['worst']:.2f} (typical ≈${pl['typical']:.2f})"
+    return out, limits_cell("OpenAI", pr, pl)
 
 
 def check_openai_credits(get_post):
@@ -259,7 +296,7 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None):
             out.append(check_sitemap(a.sitemap, fetch))
     if a.task == "speed":
         out.append(check_psi())
-        limits.append(f"PSI plan {len(a.urls) * 3} (limit ≈{PSI_PER_DAY:,}/day, used: unknown)")
+        limits.append(limits_cell("PSI", probe("PSI"), plan("PSI", a)))
     if a.task == "ai":
         out.append(check_chrome(find))
         if a.queries:
@@ -273,7 +310,7 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None):
                 limits.append(cell)
     if a.task == "gsc":
         out.append(check_gsc(a.site, sites))
-        limits.append(f"GSC {GSC_CALLS} calls")
+        limits.append(limits_cell("GSC", probe("GSC"), plan("GSC", a)))
     return out, " · ".join(limits)
 
 
@@ -381,7 +418,7 @@ def selftest():
     try:
         os.environ["SEO_AUDIT_KEYS"] = str(keys)
         c.eq("no balance file -> unknown, and unknown is not 'ok'", (openai_probe()["left"], decide(None, 9, 3)),
-             (None, "ok"))
+             (None, "unknown"))
         (keys / "ledger" / "openai-balance").write_text("2026-12-07T10:00 10.00\n")
         (keys / "ledger" / "openai-ledger.csv").write_text(
             "2026-12-06T12:00,cited,5,0.10\n2026-12-07T09:30,cited,5,0.10\n"
@@ -398,6 +435,15 @@ def selftest():
             os.environ["SEO_AUDIT_KEYS"] = old
         import shutil
         shutil.rmtree(keys)
+    import types
+    a = types.SimpleNamespace(urls=["https://e.test/", "https://e.test/b"], queries=None)
+    c.eq("contract: probe and plan for every tool run.py calls, one shape",
+         [sorted(probe(t)) for t in ("PSI", "GSC")] + [plan("PSI", a)["worst"], plan("GSC", a)["worst"]],
+         [["connected", "left", "limit", "source", "unit"], ["connected", "left", "source", "unit"], 6, GSC_CALLS])
+    c.eq("contract: left 100 / plan 30 -> ok; 20 / 30 -> problem; unknown -> unknown",
+         [decide(100, 30, 30), decide(20, 30, 30), decide(None, 30, 30)], ["ok", "problem", "unknown"])
+    c.eq("Limits cell: built from probe and plan, no key values",
+         limits_cell("PSI", probe("PSI"), plan("PSI", a)), "PSI plan 6 (limit ≈25,000/day, used: unknown)")
     c.eq("credits: insufficient_quota -> problem; 200 -> ok; other error -> warning",
          [check_openai_credits(lambda: x)[1] for x in
           ((429, '{"error": {"code": "insufficient_quota"}}'), (200, "{}"), (500, "oops"))],
