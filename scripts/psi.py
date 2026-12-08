@@ -18,6 +18,7 @@ and the exit code is 1 ("independent runs k of N").
 import argparse
 import json
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -64,11 +65,24 @@ def stamp(d):
     return (d.get("lighthouseResult") or {}).get("fetchTime") or d.get("analysisUTCTimestamp")
 
 
-def series(url, strategy, key, n, get=fetch, sleep=time.sleep, waits=WAITS):
-    """n independent runs, one after another -> (responses, copies that could not be replaced)."""
+QUOTA = threading.Event()  # set by the first request that still gets 429 after its retries: the daily quota
+
+
+def quota_hit(d):
+    return "error" in d and str(d["error"]).startswith("429")
+
+
+def series(url, strategy, key, n, get=fetch, sleep=time.sleep, waits=WAITS, stop=QUOTA):
+    """n independent runs, one after another -> (responses, copies that could not be replaced).
+    Once any series hits the quota (stop set), no series asks for more."""
     got, seen, copies = [], set(), 0
     for _ in range(n):
+        if stop.is_set():
+            break
         d = get(url, strategy, key)
+        if quota_hit(d):
+            stop.set()
+            break
         for w in waits:
             if "error" in d or stamp(d) not in seen:
                 break
@@ -174,6 +188,10 @@ def run(args):
     print(table(rows, args.tsv))
     for w in warn:
         print(w, file=sys.stderr)
+    if QUOTA.is_set():
+        done = sum(len(res[j][0]) for j in jobs)
+        print(f"stopped: PSI limit after {done} of {len(jobs) * args.runs} requests (HTTP 429, daily quota?)")
+        return 1
     for r in rows:
         if args.heavy and "_raw" in r:
             print(f"\n{r['url']} {r['device']} (median run): " + "\n".join(heavy(r["_raw"], args.heavy)))
@@ -220,6 +238,14 @@ def selftest():
                               {"url": "https://e.test/a.css", "resourceType": "Stylesheet", "transferSize": 20_000}]}}}}}
     c.eq("heaviest files with share of page", heavy(nd, 1),
          ["page 2.95 MB; largest 1:", "     509 KB  17 %  Script     https://t.example/gtm.js"])
+    stop = threading.Event()
+    calls = iter([fake(1, 1, t="A"), fake(1, 1, t="B"), {"error": "429 Quota exceeded"}] + [fake(1, 1, t="X")] * 3)
+    asked = []
+    got, _ = series("u", "mobile", "k", 6, get=lambda *a: (asked.append(1), next(calls))[1], sleep=slept.append,
+                    stop=stop)
+    got2, _ = series("v", "mobile", "k", 3, get=lambda *a: fake(1, 1, t="Z"), stop=stop)
+    c.eq("429 on the 3rd of 6: 2 kept, nothing more asked, other series stop too",
+         (len(got), len(asked), stop.is_set(), len(got2)), (2, 3, True, 0))
     return c.done()
 
 
