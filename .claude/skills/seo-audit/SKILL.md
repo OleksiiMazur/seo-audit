@@ -28,6 +28,7 @@ Audit a site from the outside and report only what can be proven.
 5. **Be a polite visitor.**
    Why: parallel crawling gets rate-limited (429) and looks like an attack.
    One request at a time, >= 1 s apart (`Fetcher` default); honest User-Agent; never pretend to be Googlebot or another crawler.
+   Exception: the optional `--sf` step of `tech`. The free Screaming Frog cannot be slowed down (its own speed, honest User-Agent `Screaming Frog SEO Spider`), so use it on small sites; its step warns when the site answers 403/429/503. With a licence, set 1 URL/s.
 
 6. **Re-check before sending.**
    Why: sites change; a report with a finding that was fixed last week loses all trust.
@@ -38,7 +39,7 @@ Audit a site from the outside and report only what can be proven.
 | Task | Command | Inputs | Steps, always in this order |
 |---|---|---|---|
 | speed | `python3 -I scripts/run.py speed <urls>` | 3-5 key URLs: home, top template, top article | `psi.py` (real users CrUX p75, lab median of 3, heaviest files), then `page.py` per URL (blocking scripts and CSS, images) |
-| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>]` | sitemap; optional: pages of one template | `crawl.py` (12 issue types, every one listed with its count; robots.txt read as Googlebot, one made-up address for soft 404), then `template_compare.py` |
+| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>] [--sf]` | sitemap; optional: pages of one template; Screaming Frog installed for `--sf` | `crawl.py` (12 issue types, every one listed with its count; robots.txt read as Googlebot, one made-up address for soft 404), then `template_compare.py`, then `sf.py` (only with `--sf`: Screaming Frog follows links from the home page; a separate source, never merged with or compared to `crawl.py`) |
 | ai | `python3 -I scripts/run.py ai <urls> [--queries <file> --country <CC> [--name <Brand>]]` | key URLs; optional: queries people ask (paid, about $0.04 a run, 3 runs per query (`--runs`): 5 queries ≈ $0.60; cap `--max-usd` per step, default 2) | `ai_access.py` (robots.txt per bot; HTML without JavaScript vs rendered), then `ai_citations.py`, then the same with `--force-search` for the queries answered from memory |
 | gsc | `python3 -I scripts/run.py gsc --site sc-domain:<domain>` | Search Console read access | performance by page, by query; queries at position 4-20 and several pages on one query |
 | recheck | `python3 -I scripts/run.py recheck out/<host>/<date>-<task>/report.md` | an earlier report | the same task with the same inputs, plus "What changed" per step |

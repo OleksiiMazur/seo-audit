@@ -2,7 +2,7 @@
 """One command per audit task. The task fixes the steps, so the same inputs give a report with the same sections.
 
   run.py speed <url> [...]
-  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...]
+  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf]
   run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--runs 3] [--max-usd 2]]
   run.py gsc   --site <sc-domain:example.com | https://example.com/>
   run.py recheck <out/.../report.md>
@@ -11,7 +11,8 @@
 
 What each task runs, always in this order:
   speed    psi.py (real users, CrUX p75; lab median of 3; heaviest files), then page.py per URL
-  tech     crawl.py (one row per page, issue candidates), then template_compare.py (only with --template)
+  tech     crawl.py (one row per page, issue candidates), then template_compare.py (only with --template),
+           then sf.py (only with --sf): Screaming Frog follows links from the home page, a separate source
   ai       ai_access.py (robots.txt per bot; the page without JavaScript vs rendered),
            then ai_citations.py (only with --queries; --runs requests per query, output "cited k of N"),
            then the same with --force-search for the queries the model did not search in any run.
@@ -52,7 +53,8 @@ TITLES = {"speed": "Speed", "tech": "Technical state", "ai": "AI visibility", "g
 NOT_CHECKED = {
     "speed": ["Lab numbers explain; they are not findings. Speed findings come from the real-user columns.",
               "Which scripts slow down a click: needs a DevTools trace of a slow interaction (`trace_window.py`)."],
-    "tech": ["Pages that are not in the sitemap or the URL list.",
+    "tech": ["Pages that are not in the sitemap or the URL list (with --sf: those Screaming Frog reaches by links "
+             "are in its step).",
              "Links by destination (`links.py`): needs a Screaming Frog export.",
              "hreflang between language versions: a separate named check (SKILL.md, Casebook).",
              "robots.txt for bots other than Googlebot: the ai task.",
@@ -79,6 +81,8 @@ def parse(argv):
     g.add_argument("--urls")
     p.add_argument("--limit", type=int)
     p.add_argument("--template", nargs="+")
+    p.add_argument("--sf", action="store_true", help="also crawl with Screaming Frog (installed; free version: "
+                   "up to 500 URLs, its own speed)")
     p = sub.add_parser("ai")
     p.add_argument("urls", nargs="+")
     p.add_argument("--queries")
@@ -112,6 +116,13 @@ def host(a):
     return h[4:] if h.startswith("www.") else h
 
 
+def home(a):
+    """The home page of a tech task's site, where Screaming Frog starts."""
+    src = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8") if x.strip() and not x.startswith("#"))
+    u = urllib.parse.urlparse(src)
+    return f"{u.scheme}://{u.netloc}/"
+
+
 def step(key, title, script, cmds=(), skip=None, later=None, summary=None):
     return {"key": key, "title": title, "script": script, "cmds": list(cmds), "skip": skip,
             "later": later, "summary": summary}
@@ -129,7 +140,10 @@ def steps(a, d):
         return [step("crawl", "Crawl: one row per page, issue candidates", "crawl.py",
                      [[*src, d / "crawl.csv", *lim]]),
                 step("templates", "Text shared by pages of one template", "template_compare.py",
-                     [a.template] if a.template else [], None if a.template else "not run: no --template given")]
+                     [a.template] if a.template else [], None if a.template else "not run: no --template given"),
+                step("sf", "Screaming Frog: what following links finds (a separate source)", "sf.py",
+                     [["crawl", home(a), d / "sf", *(["--sitemap", a.sitemap] if a.sitemap else [])]] if a.sf else [],
+                     None if a.sf else "not run: no --sf given (optional; needs Screaming Frog installed)")]
     if a.task == "ai":
         base = ["--target", a.target or host(a), "--country", a.country, "--runs", str(a.runs), "--max-usd", a.max_usd]
         base += ["--name", a.name] if a.name else []
@@ -330,18 +344,32 @@ def drop_types(lines, types):
     return out
 
 
+TOOL = re.compile(r"^tool version: (.+)$", re.M)  # an outside tool's version line (sf.py)
+
+
+def tool_change(old, new):
+    """'X -> Y' when a step's outside tool changed version between the runs, else None."""
+    a, b = TOOL.search("\n".join(old)), TOOL.search("\n".join(new))
+    return f"{a[1]} -> {b[1]}" if a and b and a[1] != b[1] else None
+
+
 def changes(old_dir, d, results):
     """Per step: changed lines between the earlier and this run's full output (commands left out), and the
-    check types the tool gained since: their rows are a tool change, not a site change, so they are left out."""
+    check types the tool gained since: their rows are a tool change, not a site change, so they are left out.
+    A step the earlier run did not have is named as new, not diffed; an outside tool's new version is named."""
     out = []
     for r in results:
         old_f = old_dir / r["raw"]
-        old = old_f.read_text(encoding="utf-8").splitlines() if old_f.exists() else []
+        if not old_f.exists():
+            out.append((r["n"], r["title"], [], 0, [], True, None))
+            continue
+        old = old_f.read_text(encoding="utf-8").splitlines()
         new = (d / r["raw"]).read_text(encoding="utf-8").splitlines()
         keep = lambda ls: [x for x in ls if not x.startswith("$ ")]  # noqa: E731
         was = check_types(old)
         added = [x for x in check_types(new) if x not in was] if was else []
-        out.append((r["n"], r["title"], *line_diff(keep(old), drop_types(keep(new), set(added))), added))
+        out.append((r["n"], r["title"], *line_diff(keep(old), drop_types(keep(new), set(added))), added, False,
+                    tool_change(old, new)))
     return out
 
 
@@ -436,8 +464,12 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
     L += ["## Not checked", ""] + [f"- {x}" for x in NOT_CHECKED[a.task]] + [""]
     if since:
         L += [f"## What changed since {since[1]}", ""]
-        for n, title, diff, spacing, added in since[2]:
+        for n, title, diff, spacing, added, fresh, tool in since[2]:
             L += [f"### {n}. {title}", ""]
+            if fresh:
+                L += ["New step since the earlier report (not a site change).", ""]
+                continue
+            L += [f"tool version changed: {tool}; a difference may come from the tool, not the site", ""] if tool else []
             L += [f"new check types (not a site change): {', '.join(added)}", ""] if added else []
             L += [fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
             L += [f"{spacing} lines differ only in spacing", ""] if spacing else []
@@ -546,10 +578,15 @@ def selftest():
          [host(A("speed", "https://www.Ex.test/x")), host(A("gsc", "--site", "sc-domain:ex.test")),
           host(A("gsc", "--site", "https://ex.test/"))], ["ex.test"] * 3)
     t = steps(A("tech", "--sitemap", "https://ex.test/sitemap.xml", "--limit", "50"), o)
-    c.eq("tech without --template: crawl runs, the template step keeps its place",
+    c.eq("tech without --template and --sf: crawl runs, the other two steps keep their place",
          [(s["key"], flat(s), s["skip"]) for s in t],
          [("crawl", [["--sitemap", "https://ex.test/sitemap.xml", "/o/crawl.csv", "--limit", "50"]], None),
-          ("templates", [], "not run: no --template given")])
+          ("templates", [], "not run: no --template given"),
+          ("sf", [], "not run: no --sf given (optional; needs Screaming Frog installed)")])
+    t = steps(A("tech", "--sitemap", "https://www.ex.test/wp/sitemap.xml", "--sf"), o)
+    c.eq("tech --sf: Screaming Frog from the home page, the same sitemap, output in the run folder",
+         (flat(t[2]), t[2]["skip"]),
+         ([["crawl", "https://www.ex.test/", "/o/sf", "--sitemap", "https://www.ex.test/wp/sitemap.xml"]], None))
     g = steps(A("gsc", "--site", "sc-domain:ex.test"), o)
     c.eq("gsc: by page, by query, opportunities", [flat(s)[0][2:] for s in g],
          [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"]])
@@ -798,6 +835,32 @@ def selftest():
               [x for x in changed.splitlines() if x[:1] in "+-" and x.strip()]),
              (True, ["-  noindex                        0", "+  noindex                        1",
                      "+", "+noindex: 1", "+  https://ex.test/a/"]))
+        c.eq("recheck of a report made before the sf step: named as new, not diffed",
+             rep.split("### 3.")[1].split("##")[0].strip().splitlines()[1:],
+             ["", "New step since the earlier report (not a site change)."])
+
+        sfargv = ["tech", "--sitemap", "https://ex.test/s.xml", "--sf"]
+        oldsf = t / "ex.test" / "2026-12-05-tech"
+        oldsf.mkdir()
+        (oldsf / "report.md").write_text(f'<!-- run.py {json.dumps({"argv": sfargv})} -->\n', encoding="utf-8")
+        for name, body in (("01-crawl.txt", "12 pages\n"), ("02-templates.txt", "not run: no --template given\n")):
+            (oldsf / name).write_text(body, encoding="utf-8")
+        sfout = "tool version: Screaming Frog SEO Spider {}\nfound by following links:\n  internal 4xx/5xx  {}\n"
+        (oldsf / "03-sf.txt").write_text("$ x\n" + sfout.format("25.1", 0) + "exit 0\n", encoding="utf-8")
+
+        def sfrun(v):
+            def runner(cmd, **kw):
+                name = Path(cmd[2]).name
+                return R(0, sfout.format(v, 1)) if name == "sf.py" else \
+                    R(0, "12 pages\n") if name == "crawl.py" else fake(1)(cmd)
+            return runner
+        part = lambda d: (d / "report.md").read_text().split("### 3.")[1].split("## Findings")[0]  # noqa: E731
+        _, dv = ex(["recheck", str(oldsf / "report.md")], t, "2026-12-08", sfrun("26.0"), quiet)
+        _, ds = ex(["recheck", str(oldsf / "report.md")], t, "2026-12-09", sfrun("25.1"), quiet)
+        c.eq("recheck: Screaming Frog's new version named above the diff; the same version: no such line",
+             ("tool version changed: Screaming Frog SEO Spider 25.1 -> Screaming Frog SEO Spider 26.0; "
+              "a difference may come from the tool, not the site" in part(dv), "tool version changed" in part(ds),
+              "+  internal 4xx/5xx  1" in part(ds)), (True, False, True))
     return c.done()
 
 

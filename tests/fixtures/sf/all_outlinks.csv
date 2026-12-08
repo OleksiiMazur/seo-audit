@@ -1,0 +1,8 @@
+﻿"Type","Source","Destination","Anchor","Status Code","Follow"
+"Hyperlink","https://e.test/","https://e.test/old/","Old","404","true"
+"Hyperlink","https://e.test/a/","https://e.test/old/","Old","404","true"
+"Hyperlink","https://e.test/a/","https://e.test/old/","Old again","404","true"
+"Image","https://e.test/","https://e.test/logo.png","","200","true"
+"Image","https://e.test/hidden/","https://e.test/old/","","404","true"
+"Hyperlink","https://e.test/","https://e.test/r1","R","301","true"
+"Hyperlink","https://e.test/a/","https://other.test/","Partner","200","true"

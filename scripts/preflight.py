@@ -44,6 +44,7 @@ GATES = {
     "PSI": {"psi.py"},
     "GSC": {"gsc.py"},
     "Chrome": set(),  # without Chrome ai_access runs without the rendered comparison and exits 2
+    "Screaming Frog": {"sf.py"},
 }
 
 
@@ -281,7 +282,16 @@ def check_chrome(find=None):
     return "Chrome", "warning", "Chrome not found (set $CHROME): the page is not compared with JavaScript on"
 
 
-def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None):
+def check_sf(find=None):
+    if find is None:
+        from sf import launcher as find
+    exe = find()
+    if exe:
+        return "Screaming Frog", "ok", exe
+    return "Screaming Frog", "problem", "not found (install it or set $SEO_AUDIT_SF to its launcher)"
+
+
+def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None, find_sf=None):
     """The preflight of one task (run.py's parsed args) -> (results, limits cell).
     live: the paid minimal OpenAI request; by default only with --preflight."""
     fetch = fetch or Fetcher(delay=1.0).get
@@ -294,6 +304,8 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None):
         out.append(check_site(first, fetch))
         if a.sitemap:
             out.append(check_sitemap(a.sitemap, fetch))
+        if getattr(a, "sf", False):
+            out.append(check_sf(find_sf))
     if a.task == "speed":
         out.append(check_psi())
         limits.append(limits_cell("PSI", probe("PSI"), plan("PSI", a)))
@@ -398,6 +410,10 @@ def selftest():
          ["ok", "no access to sc-domain:ok.test: add the service account to that property",
           "Search Console: token refused (400)"])
     c.eq("Chrome missing -> warning, not problem", check_chrome(lambda: None)[1], "warning")
+    c.eq("Screaming Frog missing -> problem that drops only sf.py",
+         (check_sf(lambda: None)[1], blocked([check_sf(lambda: None)])),
+         ("problem", {"sf.py": "not run: preflight: Screaming Frog: not found (install it or set $SEO_AUDIT_SF "
+                               "to its launcher)"}))
 
     res = [("site", "ok", "x"), ("OpenAI", "problem", "no key"), ("Chrome", "warning", "not found")]
     c.eq("row and blocked steps: the problem drops only its tool's step; a warning drops nothing",

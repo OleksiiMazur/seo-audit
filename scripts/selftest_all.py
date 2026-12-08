@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SCRIPTS = ["common.py", "check_secrets.py", "page.py", "crawl.py", "template_compare.py", "links.py",
+SCRIPTS = ["common.py", "check_secrets.py", "page.py", "crawl.py", "template_compare.py", "links.py", "sf.py",
            "trace_window.py", "psi.py", "speed_tree.py", "gsc.py", "ai_access.py", "ai_citations.py", "preflight.py", "guard_out.py", "check_findings.py", "run.py"]
 
 bad = []
