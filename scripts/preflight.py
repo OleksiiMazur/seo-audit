@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import Checks, Fetcher, key_file  # noqa: E402
+from common import Checks, Fetcher, key_dir, key_file  # noqa: E402
 
 # Titles of bot-check / block pages: our request got the gate, not the site.
 # Lower case, compared to the whole <title>. Source: see the preflight task notes (to be checked on real pages).
@@ -137,6 +137,104 @@ def gsc_sites():
     return [s["siteUrl"] for s in gsc.Api().call(GSC_SITES).get("siteEntry", [])]
 
 
+# ---------- limits: probe (connected, left, unit, source) + plan (worst, typical) per limited tool ----------
+
+TYPICAL_USD = 0.04  # per query until the ledger has data (haveimpact 2026-12-04: 5 queries = $0.195)
+PSI_PER_DAY = 25000  # per Google Cloud project; the exact quota is in Cloud Console, "Quotas"
+GSC_CALLS = 5  # run.py gsc: data calls; Search Analytics allows 1,200/min per site, not a risk
+
+
+def openai_plan(n, runs=1, max_usd=1.0, typical=None):
+    """Worst case: EST_PER_QUERY per query and run, on each of the two steps (normal + forced search);
+    the cap acts per step. stops_after: where ai_citations' own loop stops in the worst case."""
+    from ai_citations import EST_PER_QUERY, fits
+    per = n * runs
+    spent, k = 0.0, 0
+    while k < per and fits(spent, max_usd):
+        spent, k = spent + EST_PER_QUERY, k + 1
+    return {"queries": per, "worst_step": round(per * EST_PER_QUERY, 2), "worst": round(2 * per * EST_PER_QUERY, 2),
+            "typical": round(per * (typical or TYPICAL_USD), 2), "stops_after": k}
+
+
+def ledger_lines(name):
+    f = key_dir() / "ledger" / name
+    return [x.split() if name == "openai-balance" else x.split(",")
+            for x in f.read_text(encoding="utf-8").splitlines() if x.strip()] if f.exists() else None
+
+
+def openai_probe():
+    """Balance ~ the amount written after the last top-up minus the ledger's spending at or after that time.
+    The API cannot read the balance (OpenAI, 2026-09); the ledger misses other programs on the same account."""
+    bal = ledger_lines("openai-balance")
+    spent = ledger_lines("openai-ledger.csv") or []
+    typical = None
+    q = sum(int(r[2]) for r in spent)
+    if q:
+        typical = sum(float(r[3]) for r in spent) / q
+    if not bal:
+        return {"left": None, "unit": "USD", "source": "unknown", "typical": typical}
+    t, amount = bal[-1][0], float(bal[-1][1])
+    after = sum(float(r[3]) for r in spent if r[0] >= t)
+    return {"left": round(amount - after, 2), "unit": "USD", "source": "ledger", "typical": typical}
+
+
+def decide(left, plan_worst, plan_typical):
+    """Same rule for every limited tool: below the typical plan -> problem; below the worst -> warning."""
+    if left is None:
+        return "ok"
+    if left < plan_typical:
+        return "problem"
+    return "warning" if left < plan_worst else "ok"
+
+
+def check_openai_money(qfile, runs, max_usd):
+    from ai_citations import read_queries
+    pr = openai_probe()
+    pl = openai_plan(len(read_queries(qfile)), runs, max_usd, pr["typical"])
+    out = []
+    if pl["stops_after"] < pl["queries"]:
+        out.append(("OpenAI", "warning", f"the ${max_usd:g} cap stops a step after {pl['stops_after']} of "
+                                         f"{pl['queries']} queries (worst case ${pl['worst_step']:.2f} a step)"))
+    lv = decide(pr["left"], pl["worst"], pl["typical"])
+    if lv == "problem":
+        out.append(("OpenAI", "problem", f"about ${pr['left']:.2f} left, the plan needs about ${pl['typical']:.2f}: "
+                                         "top up or use fewer queries"))
+    elif lv == "warning":
+        out.append(("OpenAI", "warning", f"about ${pr['left']:.2f} left, the worst case is ${pl['worst']:.2f}"))
+    left = "balance unknown (no openai-balance file)" if pr["left"] is None else f"≈${pr['left']:.2f}"
+    return out, f"OpenAI {left}, plan ≤${pl['worst']:.2f} (typical ≈${pl['typical']:.2f})"
+
+
+def check_openai_credits(get_post):
+    """Live, only with --preflight: one tiny request. The model list proves the key, not the money."""
+    from ai_citations import QUOTA_CODES
+    status, body = get_post()
+    if status == 200:
+        return "OpenAI", "ok", "credits: a minimal request went through"
+    try:
+        code = (json.loads(body).get("error") or {}).get("code")
+    except ValueError:
+        code = None
+    if code in QUOTA_CODES:
+        return "OpenAI", "problem", "no credits left on the OpenAI account"
+    return "OpenAI", "warning", f"minimal request failed ({status}); credits not confirmed"
+
+
+def openai_tiny_request():
+    from ai_citations import API_URL, PRICES
+    model = min(PRICES, key=lambda m: PRICES[m][0] + PRICES[m][2])
+    body = json.dumps({"model": model, "input": "ok", "max_output_tokens": 16, "store": False}).encode()
+    req = urllib.request.Request(API_URL, data=body, headers={
+        "Authorization": "Bearer " + key_value("openai-key", "OPENAI_API_KEY"), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")[:2000]
+    except Exception as e:  # noqa: BLE001
+        return f"ERR {type(e).__name__}", ""
+
+
 def check_chrome(find=None):
     if find is None:
         from ai_access import find_chrome as find
@@ -146,10 +244,11 @@ def check_chrome(find=None):
     return "Chrome", "warning", "Chrome not found (set $CHROME): the page is not compared with JavaScript on"
 
 
-def checks(a, fetch=None, get=http_get, sites=None, find=None):
-    """The preflight of one task (run.py's parsed args)."""
+def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None):
+    """The preflight of one task (run.py's parsed args) -> (results, limits cell).
+    live: the paid minimal OpenAI request; by default only with --preflight."""
     fetch = fetch or Fetcher(delay=1.0).get
-    out = []
+    out, limits = [], []
     if a.task in ("speed", "ai"):
         out.append(check_site(a.urls[0], fetch))
     if a.task == "tech":
@@ -160,14 +259,22 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None):
             out.append(check_sitemap(a.sitemap, fetch))
     if a.task == "speed":
         out.append(check_psi())
+        limits.append(f"PSI plan {len(a.urls) * 3} (limit ≈{PSI_PER_DAY:,}/day, used: unknown)")
     if a.task == "ai":
         out.append(check_chrome(find))
         if a.queries:
             from ai_citations import PRICES
             out.append(check_openai("gpt-6.1-terra", PRICES, get))
+            if out[-1][1] == "ok":
+                if live if live is not None else getattr(a, "preflight", False):
+                    out.append(check_openai_credits(openai_tiny_request))
+                money, cell = check_openai_money(a.queries, getattr(a, "runs", 1), float(a.max_usd))
+                out += money
+                limits.append(cell)
     if a.task == "gsc":
         out.append(check_gsc(a.site, sites))
-    return out
+        limits.append(f"GSC {GSC_CALLS} calls")
+    return out, " · ".join(limits)
 
 
 def row(results):
@@ -261,6 +368,40 @@ def selftest():
          ("1 problem: OpenAI: no key · 1 warning: Chrome: not found",
           {"ai_citations.py": "not run: preflight: OpenAI: no key"}))
     c.eq("all ready", row([("site", "ok", "x")]), "all ready")
+
+    pl = openai_plan(5, 1, 0.3)
+    c.eq("plan: 5 queries, 1 run -> worst $0.50 a step, $1.00 both; cap 0.3 stops after 3 of 5",
+         (pl["worst_step"], pl["worst"], pl["typical"], pl["stops_after"]), (0.5, 1.0, 0.2, 3))
+    pl = openai_plan(5, 3, 2)
+    c.eq("plan with 3 runs: $1.50 a step fits a $2 cap", (pl["worst_step"], pl["stops_after"], pl["queries"]),
+         (1.5, 15, 15))
+    keys = HERE.parent / "out" / ".preflight-selftest-ledger"
+    (keys / "ledger").mkdir(parents=True, exist_ok=True)
+    old = os.environ.get("SEO_AUDIT_KEYS")
+    try:
+        os.environ["SEO_AUDIT_KEYS"] = str(keys)
+        c.eq("no balance file -> unknown, and unknown is not 'ok'", (openai_probe()["left"], decide(None, 9, 3)),
+             (None, "ok"))
+        (keys / "ledger" / "openai-balance").write_text("2026-12-07T10:00 10.00\n")
+        (keys / "ledger" / "openai-ledger.csv").write_text(
+            "2026-12-06T12:00,cited,5,0.10\n2026-12-07T09:30,cited,5,0.10\n"
+            "2026-12-07T11:00,cited,5,1.00\n2026-12-08T08:00,forced,5,0.50\n")
+        pr = openai_probe()
+        c.eq("balance: 10.00 minus spending after 10:00 (1.00 + 0.50), the 09:30 run not counted -> 8.50",
+             (pr["left"], round(pr["typical"], 3)), (8.5, 0.085))
+        c.eq("decide: 8.50 vs worst 9 / typical 3 -> warning; vs 12 / 9 -> problem",
+             (decide(8.5, 9, 3), decide(8.5, 12, 9), decide(8.5, 5, 3)), ("warning", "problem", "ok"))
+    finally:
+        if old is None:
+            os.environ.pop("SEO_AUDIT_KEYS", None)
+        else:
+            os.environ["SEO_AUDIT_KEYS"] = old
+        import shutil
+        shutil.rmtree(keys)
+    c.eq("credits: insufficient_quota -> problem; 200 -> ok; other error -> warning",
+         [check_openai_credits(lambda: x)[1] for x in
+          ((429, '{"error": {"code": "insufficient_quota"}}'), (200, "{}"), (500, "oops"))],
+         ["problem", "ok", "warning"])
     return c.done()
 
 

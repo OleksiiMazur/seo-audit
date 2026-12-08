@@ -289,13 +289,14 @@ def at_root(argv):
             for x in argv]
 
 
-def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=(), pre_row="not run"):
+def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=(), pre_row="not run", limits=""):
     run_line = {"argv": argv, **({"inputs": inputs} if inputs else {})}
     L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps(run_line)} -->", "",
          "| | |", "|---|---|",
          f"| Reproduce | `python3 -I scripts/run.py {' '.join(show(x) for x in argv)}` |",
          f"| Self-tests | {'failed: ' + ', '.join(sorted(failed)) + ' (their steps are dropped)' if failed else 'all passed'} |",
          f"| Preflight | {pre_row} |",
+         *([f"| Limits | {limits} |"] if limits else []),
          f"| Full output | `{show(d)}/` |"]
     if since:
         L.append(f"| Re-check of | `{show(since[0])}` |")
@@ -335,19 +336,19 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
     argv = portable(argv, log)
     a = parse(at_root(argv))
     if getattr(a, "preflight", False):
-        res = pre(a)
+        res, limits = pre(a)
         for t, lv, m in res:
             log(f"{lv:<8} {t}: {m}")
-        log(f"preflight: {preflight.row(res)}")
+        log(f"preflight: {preflight.row(res)}" + (f"\nlimits: {limits}" if limits else ""))
         return (1 if any(lv == "problem" for _, lv, _ in res) else 0), None
     today = today or datetime.date.today().isoformat()
     d = new_dir(base / host(a), today, a.task + ("-recheck" if old else ""))
     failed = selftests(runner)
     log(f"self-tests: {'failed ' + ', '.join(sorted(failed)) if failed else 'all passed'}")
     if failed & {"preflight.py", "*"}:
-        res, pre_row = [], "not run: preflight.py failed its self-test"
+        res, pre_row, limits = [], "not run: preflight.py failed its self-test", ""
     else:
-        res = pre(a)
+        res, limits = pre(a)
         pre_row = preflight.row(res)
     log(f"preflight: {pre_row}")
     blk = preflight.blocked(res)
@@ -379,14 +380,14 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
     if old:
         m = re.match(r"\d{4}-\d{2}-\d{2}", old.parent.name)
         since = (old, m[0] if m else old.parent.name, changes(old.parent, d, results))
-    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved, pre_row), encoding="utf-8")
+    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved, pre_row, limits), encoding="utf-8")
     log(f"report: {show(d / 'report.md')}")
     return (1 if bad else 0), d
 
 
 def selftest():
     c = Checks()
-    ex = lambda *x, **k: execute(*x, **{"pre": lambda a: [], **k})  # noqa: E731 - no network in self-tests
+    ex = lambda *x, **k: execute(*x, **{"pre": lambda a: ([], ""), **k})  # noqa: E731 - no network in self-tests
     A = lambda *x: parse(list(x))  # noqa: E731
     flat = lambda st: [[str(x) for x in cmd] for cmd in st["cmds"]]  # noqa: E731
     o = Path("/o")
@@ -491,13 +492,15 @@ def selftest():
         _, d4 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
         c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
 
-        bad_key = lambda a: [("site", "ok", "x"), ("PSI", "problem", "no PageSpeed Insights key")]  # noqa: E731
+        bad_key = lambda a: ([("site", "ok", "x"), ("PSI", "problem", "no PageSpeed Insights key")],  # noqa: E731
+                             "PSI plan 3 (limit ≈25,000/day, used: unknown)")
         code, d9 = ex(["speed", "https://ex.test/"], t, "2026-12-09", fake(1), quiet, pre=bad_key)
         rep = (d9 / "report.md").read_text()
         c.eq("preflight problem: its step stays with the reason, the rest runs, exit 1",
              (code, "| Preflight | 1 problem: PSI: no PageSpeed Insights key |" in rep,
-              "Not run: preflight: PSI: no PageSpeed Insights key." in rep, "| / | 1 | 2 |" in rep),
-             (1, True, True, True))
+              "Not run: preflight: PSI: no PageSpeed Insights key." in rep, "| / | 1 | 2 |" in rep,
+              "| Limits | PSI plan 3 (limit ≈25,000/day, used: unknown) |" in rep),
+             (1, True, True, True, True))
         before = sorted(x.name for x in (t / "ex.test").iterdir())
         code, none = ex(["speed", "https://ex.test/", "--preflight"], t, "2026-12-09", fake(1), quiet, pre=bad_key)
         c.eq("--preflight: only the checks, no output folder, exit 1 on a problem",

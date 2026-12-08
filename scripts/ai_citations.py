@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import Checks, read_key  # noqa: E402
+from common import Checks, key_dir, read_key  # noqa: E402
 
 API_URL = "https://api.openai.com/v1/responses"
 # $ per 1M tokens: input, cached input, output. Source: developers.openai.com/api/docs/pricing
@@ -137,6 +137,23 @@ def quota_error(e):
     return (body.get("error") or {}).get("code") in QUOTA_CODES
 
 
+def fits(spent, max_usd):
+    """One more query fits the cap: worst case EST_PER_QUERY each. Shared with the preflight plan, so the plan
+    stops where this loop stops (in cents: 0.1 + 0.1 + 0.1 > 0.3 in floats)."""
+    return round(spent * 100, 6) + round(EST_PER_QUERY * 100) <= round(max_usd * 100)
+
+
+def ledger_add(step, queries, usd, now=None):
+    """One line per run in <key folder>/ledger/openai-ledger.csv: time, step, number of queries, USD.
+    No query text and no site: those are client data and stay in out/."""
+    import datetime
+    d = key_dir() / "ledger"
+    d.mkdir(parents=True, exist_ok=True)
+    t = now or datetime.datetime.now().isoformat(timespec="minutes")
+    with open(d / "openai-ledger.csv", "a", encoding="utf-8") as f:
+        f.write(f"{t},{step},{queries},{usd:.4f}\n")
+
+
 def read_queries(qfile):
     return [q.strip() for q in open(qfile, encoding="utf-8") if q.strip() and not q.startswith("#")]
 
@@ -151,7 +168,7 @@ def run(qfile, out_dir, model, max_usd, country, force=False, name=None, asker=a
     os.makedirs(os.path.join(out_dir, "raw"), exist_ok=True)
     total, rows, stopped = 0.0, [], None
     for i, q in enumerate(queries, 1):
-        if total + EST_PER_QUERY > max_usd:
+        if not fits(total, max_usd):
             print(f"STOP before query {i}: spent ${total:.3f}, cap ${max_usd}")
             break
         try:
@@ -182,6 +199,8 @@ def run(qfile, out_dir, model, max_usd, country, force=False, name=None, asker=a
         for r in rows:
             w.writerow({k: r.get(k, "") for k in keys})
     print(f"total ${total:.3f}; {len(rows)} rows -> {out_dir}/results.csv")
+    if total > 0:
+        ledger_add("forced" if force else "cited", sum(1 for r in rows if not r.get("error")), total)
     failed = sum(1 for r in rows if r.get("error"))
     if stopped:
         print(stopped)
@@ -232,7 +251,9 @@ def selftest():
         return a
     here = Path(__file__).resolve().parent.parent / "out"
     here.mkdir(exist_ok=True)
+    old_keys = os.environ.get("SEO_AUDIT_KEYS")
     with tempfile.TemporaryDirectory(dir=here) as tmp:
+        os.environ["SEO_AUDIT_KEYS"] = str(Path(tmp) / "keys")
         qf = Path(tmp) / "q.txt"
         qf.write_text("q1\nq2\nq3\nq4\nq5\n", encoding="utf-8")
 
@@ -251,6 +272,16 @@ def selftest():
              (code, "stopped: OpenAI credits ran out after 1 of 5 queries" in out, raw, "[3]" in out),
              (1, True, ["01.json"], False))
         c.eq("a 429 rate limit is not 'credits ran out'", quota_error(http(429, "rate_limit_exceeded")), False)
+        led = Path(tmp) / "keys" / "ledger" / "openai-ledger.csv"
+        c.eq("ledger: time, step, queries, USD; no query text, no site",
+             [ln.split(",")[1:] for ln in led.read_text().splitlines()][:1], [["cited", "4", "0.0924"]])  # run 2: 4 answered x 0.0231
+        c.eq("ledger lives in the ledger/ subfolder, not in the key folder root", led.parent.name, "ledger")
+    c.eq("cap 0.3 at 0.10 each: 3 queries fit (cents, not floats)",
+         [fits(x / 10, 0.3) for x in range(4)], [True, True, True, False])
+    if old_keys is None:
+        os.environ.pop("SEO_AUDIT_KEYS", None)
+    else:
+        os.environ["SEO_AUDIT_KEYS"] = old_keys
     return c.done()
 
 
