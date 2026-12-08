@@ -27,6 +27,7 @@ import argparse
 import csv
 import datetime
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -268,20 +269,33 @@ def portable(argv, log):
     return out
 
 
+def fingerprints(argv):
+    """Input files of a run (--urls, --queries) -> short sha256, so a recheck can tell they changed."""
+    out = {}
+    for flag, x in zip(argv, argv[1:]):
+        f = Path(at_root([x])[0])
+        if flag in ("--urls", "--queries") and f.is_file():
+            out[flag[2:]] = hashlib.sha256(f.read_bytes()).hexdigest()[:16]
+    return out
+
+
 def at_root(argv):
     """Relative file paths resolved from the repo root, whatever the current folder."""
     return [str(ROOT / x) if "://" not in x and not x.startswith(("-", "/")) and (ROOT / x).is_file() else x
             for x in argv]
 
 
-def render(a, argv, d, today, failed, results, since=None):
-    L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps({'argv': argv})} -->", "",
+def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()):
+    run_line = {"argv": argv, **({"inputs": inputs} if inputs else {})}
+    L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps(run_line)} -->", "",
          "| | |", "|---|---|",
          f"| Reproduce | `python3 -I scripts/run.py {' '.join(show(x) for x in argv)}` |",
          f"| Self-tests | {'failed: ' + ', '.join(sorted(failed)) + ' (their steps are dropped)' if failed else 'all passed'} |",
          f"| Full output | `{show(d)}/` |"]
     if since:
         L.append(f"| Re-check of | `{show(since[0])}` |")
+    if moved:
+        L.append(f"| Inputs | {', '.join(k + ' file' for k in moved)} changed since {since[1]} |")
     L.append("")
     for r in results:
         L += [f"## {r['n']}. {r['title']}", ""]
@@ -303,13 +317,13 @@ def render(a, argv, d, today, failed, results, since=None):
 
 
 def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lambda m: print(m, file=sys.stderr)):
-    a, old = parse(at_root(argv)), None
+    a, old, before = parse(at_root(argv)), None, {}
     if a.task == "recheck":
         old = Path(a.report)
         m = re.search(r"<!-- run.py (\{.*\}) -->", old.read_text(encoding="utf-8"))
         if not m:
             sys.exit("not a task report: no run.py line (the final report cannot be re-checked; use a task report)")
-        argv = json.loads(m[1])["argv"]
+        argv, before = json.loads(m[1])["argv"], json.loads(m[1]).get("inputs", {})
     argv = portable(argv, log)
     a = parse(at_root(argv))
     today = today or datetime.date.today().isoformat()
@@ -337,11 +351,12 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
         (d / name).write_text("\n".join(raw) if raw else skip + "\n", encoding="utf-8")
         bad = bad or any(codes)
         results.append({**st, "n": i, "skip": skip, "runs": runs, "codes": codes, "shown": shown, "raw": name})
-    since = None
+    since, inputs = None, fingerprints(argv)
+    moved = [k for k in inputs if k in before and before[k] != inputs[k]]
     if old:
         m = re.match(r"\d{4}-\d{2}-\d{2}", old.parent.name)
         since = (old, m[0] if m else old.parent.name, changes(old.parent, d, results))
-    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since), encoding="utf-8")
+    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved), encoding="utf-8")
     log(f"report: {show(d / 'report.md')}")
     return (1 if bad else 0), d
 
@@ -490,8 +505,14 @@ def selftest():
             execute(["recheck", str(d7 / "report.md")], t, "2026-12-08", files, quiet)
         finally:
             os.chdir(here)
+        same = (t / d7.parent.name / "2026-12-08-ai-recheck" / "report.md").read_text()
+        q.write_text("alpha\nbeta\n", encoding="utf-8")
+        _, d8 = execute(["recheck", str(d7 / "report.md")], t, "2026-12-09", files, quiet)
+        c.eq("queries file edited between runs: the recheck header says so; unchanged file: no such row",
+             ("| Inputs |" in same, "| Inputs | queries file changed since 2026-12-07 |" in (d8 / "report.md").read_text(),
+              '"inputs": {"queries": "' in line), (False, True, True))
         c.eq("queries file inside the repo: relative in the hidden line, found by a recheck from another folder",
-             (str(ROOT) in line, f'"{q.relative_to(ROOT)}"' in line, seen), (False, True, [True, True]))
+             (str(ROOT) in line, f'"{q.relative_to(ROOT)}"' in line, seen), (False, True, [True, True, True]))
         bare = t / "final.md"
         bare.write_text("# Audit\n", encoding="utf-8")
         try:
