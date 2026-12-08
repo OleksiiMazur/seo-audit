@@ -28,8 +28,7 @@ sys.path.insert(0, str(HERE))
 from common import Checks, key_dir  # noqa: E402
 from check_secrets import secret_values  # noqa: E402
 
-FIELDS = ["Seen", "Why it matters", "Reproduce", "Owner to confirm", "Change", "Where", "Done when", "Who",
-          "Effort", "Priority"]
+FIELDS = ["Seen", "Why it matters", "Reproduce", "Owner to confirm", "Change", "Done when", "Effort", "Priority"]
 VERDICTS = {"finding", "owner question", "observation", "dropped", "not checked"}
 NOT_IN_DONE = re.compile(r"\b(positions?|impressions?|clicks?|ctr|cited|citations?|cites|pagespeed|score|users|crux)\b",
                          re.I)
@@ -140,9 +139,7 @@ Why it matters: Google does not show a noindex page.
 Reproduce: `python3 -I scripts/run.py tech --sitemap https://ex.test/sitemap.xml`
 Owner to confirm: whether the 3 pages should be found
 Change: remove noindex from the service template
-Where: service template; affected: 3 pages (/a/, /b/, /c/)
 Done when: `python3 -I scripts/crawl.py --urls u.txt x.csv` shows noindex 0
-Who: developer
 Effort: S, one template setting
 Priority: now
 """
@@ -183,8 +180,8 @@ def selftest():
              ([], ["Pages kept out of Google by noindex: Seen: source not found: step 7"]))
         c.eq("verdict outside the list; a /home/ path; a key value",
              run(GOOD, "Verdict: owner question\nVerdict: maybe\nsee /home/x/out\nkey sk-test-123456789012\n"),
-             ["line 20: verdict not in the list (dropped, finding, not checked, observation, owner question)",
-              "line 21: a /home/ path", "line 22: the value of a key from the key folder"])
+             ["line 18: verdict not in the list (dropped, finding, not checked, observation, owner question)",
+              "line 19: a /home/ path", "line 20: the value of a key from the key folder"])
         c.eq("no findings ('None'): nothing to lint", run("None\n"), [])
     return c.done()
 

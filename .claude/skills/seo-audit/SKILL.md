@@ -50,8 +50,64 @@ A full audit is speed, tech, ai, gsc, in this order. A task without its access (
 1. Ask only for the task's inputs (table above). Do not invent inputs the person did not give.
 2. Run the command. Do not run the task's scripts by hand, and do not add or skip steps.
 3. Read `out/<host>/<date>-<task>/report.md`. When the report cuts an output, open the step's `NN-<step>.txt`.
-4. Write findings into the report's Findings section, in the format below. Nothing holds: write "None".
-5. Going deeper to explain a finding is allowed (a DevTools trace with `trace_window.py`, `links.py` on a Screaming Frog export, `page.py --links`, `gsc.py inspect`). Its command goes into that finding's Reproduce line; it never becomes a new section of the report.
+4. Give every candidate one verdict (below) and write it into its section: Findings, Questions for the owner, Candidates checked and dropped. Nothing holds: write "None".
+5. Going deeper to explain a finding is allowed (a DevTools trace with `trace_window.py`, `links.py` on a Screaming Frog export, `page.py --links`, `gsc.py inspect`). Its command goes into that finding's Reproduce line; its output goes into `extra/` of the run folder; it never becomes a new section of the report.
+6. Before a person sees the report: `python3 -I scripts/check_findings.py <report.md>`. It checks the fields, that every number in `Seen` is in its source, and `Done when`. A problem means: fix the finding, not the check.
+
+## Verdicts
+
+Why: a finding is a task for someone. If a thing that no one can finish this week (a ranking, a citation) or that only the owner can decide becomes a finding, the task can never be closed, or it is closed against the owner's will.
+
+Every candidate gets exactly one verdict:
+
+| Verdict | When | Where it goes |
+|---|---|---|
+| finding | someone can make a change, and a check shows right after it that the change is live | Findings, in the format below |
+| owner question | the answer depends on the owner's intent, money or a choice between options: which page should rank, whether a block is on purpose, which tags stay | Questions for the owner; with options, as a decision note (below) |
+| observation | true and it matters, but no change shows at once: citations in AI search, positions, a single run | one line in Summary with the date to look again; it stays an observation, also after a recheck |
+| dropped | not true now, the owner's choice, noise, or not worth the effort (matrix below) | Candidates checked and dropped, with the reason |
+| not checked | the step did not run, there is no data (CrUX `-`), no access | Not checked; "no data" is neither good nor bad |
+
+### Weighing: impact × effort
+
+Impact comes from the data, not from opinion:
+- **high**: a page that earns money can drop out of Google or AI search, or real users see it `average` or `slow`;
+- **medium**: pages are harder to tell apart in search, markup does not work, a money query sits at position 4-20;
+- **low**: Google copes by itself (a missing description, it writes a snippet), or the data shows no effect.
+
+Effort: **S** one setting or one template line; **M** a template change checked on a few pages; **L** many pages by hand, the platform, rewriting content.
+
+| Impact \ Effort | S | M | L |
+|---|---|---|---|
+| high | finding, now | finding, now | decision note |
+| medium | finding, now | finding, next | decision note |
+| low | owner question: "cheap, small effect, your call" | dropped: not worth it now | dropped: not worth it now |
+
+There is no section of general advice or best practices: every recommendation comes from a candidate in the reports. "None" is a full result.
+
+### Decision note
+
+For an owner question with options (two pages for one query, a blocked bot, removing or merging pages):
+
+```
+Decision: <one question>
+Data: <numbers from the report, with their step>
+Options: 1) ... 2) ... 3) do nothing: <what happens then>
+Risk: <what can go wrong; how to undo it>
+Recommended: <option>, <why in one line>
+```
+
+Until the owner decides there is no task. After the decision it becomes a finding.
+
+### Changes that can harm: only through a decision note
+
+Never a finding or a developer task directly, even when the person asks for it; always a decision note first, with the clicks and impressions of the pages it touches when `gsc` ran:
+- taking pages out of search (`noindex`, `Disallow`, deleting);
+- redirecting or merging pages; changing URLs or canonicals on many pages;
+- any change to robots.txt; opening training bots the owner blocked;
+- legal pages and the consent banner (Impressum, Datenschutz, cookie banner): never removed or hidden, also not for speed;
+- removing tags, analytics or chat: that is the marketing's decision;
+- another platform, theme or server rendering: always L.
 
 ## Reading a recheck
 
@@ -69,20 +125,30 @@ One line per finding: `<title>: <status>, <old> → <new> (out/<host>/<date>-<ta
 
 `out/<host>/<date>-report.md`, always these sections in this order:
 
-1. **Summary**: one row per task: area, result, source (the task report).
+1. **Summary**: one row per task: area, result, source (the task report). Observations and caveats about the numbers (averages, sums of rows) go here.
 2. **Findings**: from the task reports, the most important first.
-3. **Candidates checked and dropped**: what looked like a finding and why it is not.
-4. **Not checked**: the tasks' "Not checked" lists, plus the tasks not run and why.
+3. **Questions for the owner**: with their decision notes.
+4. **Candidates checked and dropped**: what looked like a finding and why it is not.
+5. **Not checked**: the tasks' "Not checked" lists, plus the tasks not run and why.
 
 ## Finding format
 
 ```
 ### <short claim in plain words>
-Seen: <what, where> - <number> (<source>, <date>)
+Seen: <what, where> - <number> (<source: a file of the run or "step NN">, <date>)
 Why it matters: <one sentence, the consequence for traffic or users>
 Reproduce: <command or URL>
 Owner to confirm: <what only they can see>
+Change: <what to change, as an instruction>
+Done when: <command or URL> shows <the value expected right after the change>
+Watch: <metric, command, when to look> (optional)
+Effort: S | M | L, <basis in one line>
+Priority: now | next
 ```
+
+- **Done when** is what the person who makes the change can check the same day. Positions, impressions, clicks, CTR, citations, PageSpeed score and real-user (CrUX) numbers depend on Google and on weeks of data: they go into **Watch**, never into Done when.
+- No change to write → it is not a finding: an owner question or an observation.
+- A number computed from the source carries its formula: `5 % (25 of 545)`.
 
 ## Casebook
 
