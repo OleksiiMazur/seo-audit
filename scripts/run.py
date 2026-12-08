@@ -3,9 +3,10 @@
 
   run.py speed <url> [...]
   run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...]
-  run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] [--country US] [--max-usd 1]]
+  run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--max-usd 1]]
   run.py gsc   --site <sc-domain:example.com | https://example.com/>
   run.py recheck <out/.../report.md>
+  run.py verify  <out/.../report.md>
   run.py --selftest
 
 What each task runs, always in this order:
@@ -21,7 +22,9 @@ Every run starts with selftest_all.py; a step whose script fails its self-test i
 A step that does not run (input not given, self-test failed) keeps its place and says why,
 so two reports of one task always have the same sections in the same order.
 Output: out/<host>/<date>-<task>[-N]/report.md, plus NN-<step>.txt with the full output of each step.
-The report ends with an empty "Findings" section: the only part a person or an agent writes.
+The report ends with three empty sections (Findings, Questions for the owner, Candidates checked
+and dropped): the only part a person or an agent writes. manifest.sha256 in the run folder holds the
+sha256 of every generated file and of the report above "## Findings"; `verify` says what was edited since.
 """
 import argparse
 import csv
@@ -75,7 +78,7 @@ def parse(argv):
     p.add_argument("--queries")
     p.add_argument("--target")
     p.add_argument("--name")
-    p.add_argument("--country", default="US")
+    p.add_argument("--country", help="market the queries are about (DE, US...); required with --queries")
     p.add_argument("--max-usd", default="1")
     p = sub.add_parser("gsc")
     p.add_argument("--site", required=True)
@@ -83,6 +86,8 @@ def parse(argv):
         sub.choices[name].add_argument("--preflight", action="store_true",
                                        help="only the preflight: are keys, access, Chrome and the site ready")
     p = sub.add_parser("recheck")
+    p.add_argument("report")
+    p = sub.add_parser("verify", help="were generated files or the report above '## Findings' edited?")
     p.add_argument("report")
     return ap.parse_args(argv)
 
@@ -289,7 +294,42 @@ def at_root(argv):
             for x in argv]
 
 
-def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=(), pre_row="not run", limits=""):
+AGENT_PART = "\n## Findings\n"
+MANIFEST = "manifest.sha256"
+REPORT_PART = "report.md (above ## Findings)"
+
+
+def manifest(d):
+    """{name: sha256} of every generated file of a run folder; the report counts only above '## Findings'."""
+    out = {}
+    for f in sorted(d.rglob("*")):
+        rel = f.relative_to(d).as_posix()
+        if f.is_file() and rel not in ("report.md", MANIFEST) and not rel.startswith("extra/"):
+            out[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
+    rep = d / "report.md"
+    text = rep.read_text(encoding="utf-8") if rep.exists() else ""
+    out[REPORT_PART] = hashlib.sha256(text[:text.index(AGENT_PART)].encode()).hexdigest() \
+        if AGENT_PART in text else "no '## Findings' heading"
+    return out
+
+
+def write_manifest(d):
+    (d / MANIFEST).write_text("".join(f"{h}  {n}\n" for n, h in manifest(d).items()), encoding="utf-8")
+
+
+def verify(d):
+    """None: no manifest. Otherwise the list of what differs: edited, missing or added."""
+    m = d / MANIFEST
+    if not m.exists():
+        return None
+    old = dict(reversed(x.split("  ", 1)) for x in m.read_text(encoding="utf-8").splitlines() if x)
+    now = manifest(d)
+    return ([f"{n}" for n in old if n in now and now[n] != old[n]] + [f"{n} (missing)" for n in old if n not in now]
+            + [f"{n} (added)" for n in now if n not in old])
+
+
+def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=(), pre_row="not run", limits="",
+           earlier=None):
     run_line = {"argv": argv, **({"inputs": inputs} if inputs else {})}
     L = [f"# {TITLES[a.task]}: {host(a)}, {today}", "", f"<!-- run.py {json.dumps(run_line)} -->", "",
          "| | |", "|---|---|",
@@ -300,6 +340,8 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
          f"| Full output | `{show(d)}/` |"]
     if since:
         L.append(f"| Re-check of | `{show(since[0])}` |")
+    if earlier:
+        L.append(f"| Earlier report | {earlier} |")
     if moved:
         L.append(f"| Inputs | {', '.join(k + ' file' for k in moved)} changed since {since[1]} |")
     L.append("")
@@ -318,7 +360,8 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
             L += [f"### {n}. {title}", "", fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
             L += [f"{spacing} lines differ only in spacing", ""] if spacing else []
     L += ["## Findings", "", "<!-- One block per finding, in the format from SKILL.md. Nothing holds: write None. -->",
-          ""]
+          "", "## Questions for the owner", "", "<!-- What only the owner can decide or knows. None: write None. -->",
+          "", "## Candidates checked and dropped", "", "<!-- What looked like a finding, and why it is not. -->", ""]
     return "\n".join(L)
 
 
@@ -327,6 +370,13 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
     """pre(a) -> preflight results; default: the real checks (network)."""
     pre = pre or preflight.checks
     a, old, before = parse(at_root(argv)), None, {}
+    if a.task == "verify":
+        diff = verify(Path(a.report).parent)
+        if diff is None:
+            log(f"no {MANIFEST} next to the report (made before the integrity check)")
+            return 1, None
+        log("generated parts unchanged" if not diff else "edited since the run: " + ", ".join(diff))
+        return (1 if diff else 0), None
     if a.task == "recheck":
         old = Path(a.report)
         m = re.search(r"<!-- run.py (\{.*\}) -->", old.read_text(encoding="utf-8"))
@@ -335,6 +385,13 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
         argv, before = json.loads(m[1])["argv"], json.loads(m[1]).get("inputs", {})
     argv = portable(argv, log)
     a = parse(at_root(argv))
+    if a.task == "ai" and a.queries and not a.country:
+        if not old:
+            sys.exit("--queries needs --country: the market the queries are about (DE, US...). "
+                     "There is no default, so a sample is never counted for the wrong market.")
+        log("warning: the earlier report ran without --country; US, as then")
+        argv = argv + ["--country", "US"]
+        a = parse(at_root(argv))
     if getattr(a, "preflight", False):
         res, limits = pre(a)
         for t, lv, m in res:
@@ -377,10 +434,16 @@ def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lamb
         results.append({**st, "n": i, "skip": skip, "runs": runs, "codes": codes, "shown": shown, "raw": name})
     since, inputs = None, fingerprints(argv)
     moved = [k for k in inputs if k in before and before[k] != inputs[k]]
+    earlier = None
     if old:
+        diff = verify(old.parent)
+        earlier = f"not verified: no {MANIFEST}" if diff is None else \
+            ("generated parts edited: " + ", ".join(diff)) if diff else None
         m = re.match(r"\d{4}-\d{2}-\d{2}", old.parent.name)
         since = (old, m[0] if m else old.parent.name, changes(old.parent, d, results))
-    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved, pre_row, limits), encoding="utf-8")
+    (d / "report.md").write_text(render(a, argv, d, today, failed, results, since, inputs, moved, pre_row, limits,
+                                        earlier), encoding="utf-8")
+    write_manifest(d)
     log(f"report: {show(d / 'report.md')}")
     return (1 if bad else 0), d
 
@@ -414,7 +477,7 @@ def selftest():
 
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
-        ai = steps(A("ai", "https://www.ex.test/", "--queries", "q.txt", "--name", "Ex"), t)
+        ai = steps(A("ai", "https://www.ex.test/", "--queries", "q.txt", "--name", "Ex", "--country", "US"), t)
         c.eq("ai: target from the URL, cap passed on", flat(ai[1])[0],
              ["q.txt", f"{t}/ai", "--target", "ex.test", "--country", "US", "--max-usd", "1", "--name", "Ex"])
         c.eq("forced pass before any results", ai[2]["later"](), ([], "not run: the previous step wrote no results"))
@@ -464,7 +527,8 @@ def selftest():
              (code, d.name, [x for x in rep.splitlines() if x.startswith("#")]),
              (1, "2026-12-04-speed", ["# Speed: ex.test, 2026-12-04",
                                       "## 1. Real users (CrUX p75), lab median of 3 runs, heaviest files",
-                                      "## 2. What the HTML loads", "## Not checked", "## Findings"]))
+                                      "## 2. What the HTML loads", "## Not checked", "## Findings",
+                                      "## Questions for the owner", "## Candidates checked and dropped"]))
         c.eq("dropped step says why; checks output 'FAIL title' is not a script",
              ("Dropped: psi.py failed its self-test." in rep, "| Self-tests | failed: psi.py (their" in rep),
              (True, True))
@@ -491,6 +555,31 @@ def selftest():
              ("2026-12-06-gsc-recheck", 2, 1, True, True))
         _, d4 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
         c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
+
+        c.eq("manifest: an untouched run folder verifies clean", verify(d4), [])
+        r4 = d4 / "report.md"
+        r4.write_text(r4.read_text() + "### A finding\nSeen: x\n", encoding="utf-8")
+        (d4 / "extra").mkdir()
+        (d4 / "extra" / "inspect.txt").write_text("deeper\n", encoding="utf-8")
+        c.eq("manifest: text under '## Findings' and a file in extra/ are not edits", verify(d4), [])
+        f1 = d4 / "01-pages.txt"
+        f1.write_text(f1.read_text().replace("4", "40"), encoding="utf-8")
+        r4.write_text(r4.read_text().replace("| Self-tests |", "| Self-tests | (edited)"), encoding="utf-8")
+        (d4 / "note.txt").write_text("x\n", encoding="utf-8")
+        logs = []
+        code_v, _ = ex(["verify", str(r4)], t, "2026-12-04", fake(4), logs.append)
+        c.eq("verify: a number changed in a step file, the table above Findings edited, a file added; exit 1",
+             (code_v, logs[-1]),
+             (1, "edited since the run: 01-pages.txt, report.md (above ## Findings), note.txt (added)"))
+        _, d4r = ex(["recheck", str(r4)], t, "2026-12-05", fake(4), quiet)
+        c.eq("recheck of an edited report: a header row lists what was edited",
+             "| Earlier report | generated parts edited: 01-pages.txt, report.md (above ## Findings), note.txt (added) |"
+             in (d4r / "report.md").read_text(), True)
+        (d1 / MANIFEST).unlink()
+        _, d1r = ex(["recheck", str(d1 / "report.md")], t, "2026-12-05", fake(4), quiet)
+        c.eq("recheck of a report without a manifest: says it is not verified; a clean one: no row",
+             ("| Earlier report | not verified: no manifest.sha256 |" in (d1r / "report.md").read_text(),
+              "| Earlier report |" in (d3 / "report.md").read_text()), (True, False))
 
         bad_key = lambda a: ([("site", "ok", "x"), ("PSI", "problem", "no PageSpeed Insights key")],  # noqa: E731
                              "PSI plan 3 (limit ≈25,000/day, used: unknown)")
@@ -536,7 +625,7 @@ def selftest():
             if Path(cmd[2]).name == "ai_citations.py":
                 seen.append((Path(kw["cwd"]) / cmd[3]).is_file())
             return fake(0)(cmd, **kw)
-        _, d7 = ex(["ai", "https://ex.test/", "--queries", str(q)], t, "2026-12-07", files, quiet)
+        _, d7 = ex(["ai", "https://ex.test/", "--queries", str(q), "--country", "DE"], t, "2026-12-07", files, quiet)
         line = re.search(r"<!-- run.py .* -->", (d7 / "report.md").read_text())[0]
         here = Path.cwd()
         try:
@@ -552,6 +641,22 @@ def selftest():
               '"inputs": {"queries": "' in line), (False, True, True))
         c.eq("queries file inside the repo: relative in the hidden line, found by a recheck from another folder",
              (str(ROOT) in line, f'"{q.relative_to(ROOT)}"' in line, seen), (False, True, [True, True, True]))
+        try:
+            ex(["ai", "https://ex.test/", "--queries", str(q)], t, "2026-12-07", files, quiet)
+            msg = None
+        except SystemExit as e:
+            msg = str(e.code)
+        c.eq("--queries without --country: stops before any request", msg.startswith("--queries needs --country"), True)
+        oldrun = t / "ex.test" / "2026-11-30-ai"
+        oldrun.mkdir()
+        (oldrun / "report.md").write_text(
+            f'<!-- run.py {json.dumps({"argv": ["ai", "https://ex.test/", "--queries", str(q)]})} -->\n',
+            encoding="utf-8")
+        logs = []
+        _, dold = ex(["recheck", str(oldrun / "report.md")], t, "2026-12-08", files, logs.append)
+        c.eq("recheck of a report made without --country: a warning, US as then, written into the new line",
+             (any("without --country" in x for x in logs),
+              '"--country", "US"' in (dold / "report.md").read_text()), (True, True))
         bare = t / "final.md"
         bare.write_text("# Audit\n", encoding="utf-8")
         try:

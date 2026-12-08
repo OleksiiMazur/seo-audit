@@ -24,6 +24,7 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 | `ai` | May AI bots read the pages? Is the content there without JavaScript? Does AI search cite the site, only read it, or name it? | `ai_access.py`, `ai_citations.py`, then the queries answered from memory again with `--force-search` |
 | `gsc` | What gets clicks, which queries sit at position 4-20, where do several pages compete for one query? | `gsc.py` by page, by query, opportunities |
 | `recheck` | What changed since an earlier report? | the earlier task with the same inputs |
+| `verify` | Was anything generated edited since the run? | compares the run folder with its `manifest.sha256` |
 
 **Preflight.** After the self-tests, `run.py` checks that the task's tools answer right now: the site gives a real page to our User-Agent (not a 403 or a bot check), the sitemap has pages, the keys are there and accepted, the service account can read the Search Console property, Chrome is found, and the money and quotas cover the plan. A problem drops only the steps of that tool (with the reason, in place); a warning lets them run. `run.py <task> ... --preflight` runs only these checks, before a long or paid audit; it also sends one minimal paid request to confirm the OpenAI account has credits.
 
@@ -42,10 +43,10 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 
 | Script | Answers | Self-test |
 |---|---|---|
-| `run.py` | Runs a task: self-tests, fixed steps, `report.md`; `recheck` diffs against an earlier report | 17 |
-| `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 10 |
+| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report; `verify` lists generated parts edited since | 34 |
+| `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
 | `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 14 |
-| `crawl.py` | Sitemap or URL list → one row per page, plus issues: non-200, redirects, noindex, canonical elsewhere, duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD | 9 |
+| `crawl.py` | Sitemap or URL list → one row per page, plus issues: non-200, redirects, noindex, canonical elsewhere, duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD | 10 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
 | `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 21 |
