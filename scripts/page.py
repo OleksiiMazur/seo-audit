@@ -19,6 +19,9 @@ from common import FIXTURES, Checks, load  # noqa: E402
 
 SKIP_TEXT = {"script", "style", "noscript", "template", "svg", "title"}
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+# Scripts written without spaces between words: Han, Hiragana, Katakana, Thai, Lao, Myanmar, Khmer.
+# Counting words by spaces there gives a wrong number (a Chinese sentence = 1 word).
+NOSPACE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]")
 
 
 def short_type(t):
@@ -48,7 +51,7 @@ class Page(HTMLParser):
         self.title, self._title = "", False
         self.headings, self._h = [], None
         self.links, self._a = [], None
-        self.words = 0
+        self.words, self.letters, self.nospace = 0, 0, 0
         self.ld_blocks, self._ld = [], None
         self.microdata = []
 
@@ -123,6 +126,8 @@ class Page(HTMLParser):
         if self.skip:
             return
         self.words += len(data.split())
+        self.letters += sum(ch.isalpha() for ch in data)
+        self.nospace += len(NOSPACE.findall(data))
         if self._h is not None:
             self._h[1] += data
         if self._a is not None:
@@ -144,6 +149,7 @@ def analyse(html):
         "title": " ".join(p.title.split()),
         "meta_description": first("description"),
         "meta_robots": first("robots"),
+        "meta_googlebot": first("googlebot"),
         "canonical": p.canonical,
         "hreflang": p.hreflang,
         "og_image": first("og:image"),
@@ -165,6 +171,7 @@ def analyse(html):
         "first_img_lazy": bool(imgs and imgs[0]["lazy"]),
         "img_missing_alt": sum(not i["alt"] for i in imgs),
         "_links": p.links,
+        "_nospace_share": round(p.nospace / p.letters, 2) if p.letters else 0.0,
     }
 
 
@@ -187,6 +194,12 @@ def selftest():
     c.eq("render-blocking css (print excluded)", r["render_blocking_css"], ["/a.css", "https://fonts.googleapis.com/css2?family=Inter"])
     c.eq("images: total, unsized, lazy, first lazy, no alt",
          (r["img_total"], r["img_without_dimensions"], r["img_lazy"], r["first_img_lazy"], r["img_missing_alt"]), (3, 2, 2, True, 1))
+    g = analyse('<head><meta name="GoogleBot" content="noindex"></head><body><p>Hallo Welt</p></body>')
+    c.eq("meta googlebot read apart from meta robots", (g["meta_robots"], g["meta_googlebot"]), (None, "noindex"))
+    # by hand: 我们的网站很快 = 7 letters, all Han -> share 1.0; "Hallo Welt" = 9 Latin letters -> 0.0
+    c.eq("share of letters from scripts written without spaces",
+         [analyse(f"<p>{t}</p>")["_nospace_share"] for t in ("我们的网站很快", "Hallo Welt", "", "ab 我们")],
+         [1.0, 0.0, 0.0, 0.5])
     c.eq("links with rel", [(x["href"], x["text"], x["rel"]) for x in r["_links"]],
          [("/about/", "About us", ""), ("https://other.example/", "Partner", "nofollow")])
     return c.done()
@@ -198,6 +211,7 @@ if __name__ == "__main__":
         sys.exit(selftest())
     res = analyse(load(a[0]))
     links = res.pop("_links")
+    res.pop("_nospace_share")
     if "--links" in a:
         res["links"] = [f'{x["href"]} | {x["text"]}' + (f' | rel={x["rel"]}' if x["rel"] else "") for x in links]
     else:

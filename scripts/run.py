@@ -52,7 +52,11 @@ NOT_CHECKED = {
     "speed": ["Lab numbers explain; they are not findings. Speed findings come from the real-user columns.",
               "Which scripts slow down a click: needs a DevTools trace of a slow interaction (`trace_window.py`)."],
     "tech": ["Pages that are not in the sitemap or the URL list.",
-             "Links by destination (`links.py`): needs a Screaming Frog export."],
+             "Links by destination (`links.py`): needs a Screaming Frog export.",
+             "hreflang between language versions: a separate named check (SKILL.md, Casebook).",
+             "robots.txt for bots other than Googlebot: the ai task.",
+             "Soft 404 worded otherwise: only a title or H1 with 404, not found, nicht gefunden, не знайдено "
+             "counts, plus one made-up address per site."],
     "ai": ["Whether the server or CDN blocks AI bots by User-Agent: checking it means pretending to be the bot. "
            "Owner to confirm from server or CDN logs.",
            "AI search other than OpenAI (Perplexity, Gemini, Google AI Overviews). "
@@ -253,15 +257,59 @@ def line_diff(old, new):
     return keep, sum(1 for x in d if x[0] == "-" and squeeze(x[1:]) in side["+"])
 
 
+COUNT = re.compile(r"  (\S.*?)\s+\d+$")  # a row of crawl.py's "issue candidates" table
+
+
+def check_types(lines):
+    """The issue types a crawl output lists in its count table, in order (empty for other steps)."""
+    out, on = [], False
+    for x in lines:
+        if x.startswith("issue candidates"):
+            on = True
+        elif on:
+            m = COUNT.match(x)
+            if not m:
+                break
+            out.append(m[1])
+    return out
+
+
+def drop_types(lines, types):
+    """The output without the count rows and the detail blocks of these types."""
+    out, table, block = [], False, False
+    for x in lines:
+        row = COUNT.match(x)
+        if x.startswith("issue candidates"):
+            table = True
+        elif table and not row:
+            table = False
+        head = re.match(r"(\S.*): \d+$", x)
+        if table and row and row[1] in types:
+            continue
+        if head and head[1] in types:
+            block = True
+            if out and not out[-1].strip():
+                out.pop()  # the blank line before the block
+            continue
+        if block and x.startswith("  "):
+            continue
+        block = False
+        out.append(x)
+    return out
+
+
 def changes(old_dir, d, results):
-    """Per step: changed lines between the earlier and this run's full output (commands left out)."""
+    """Per step: changed lines between the earlier and this run's full output (commands left out), and the
+    check types the tool gained since: their rows are a tool change, not a site change, so they are left out."""
     out = []
     for r in results:
         old_f = old_dir / r["raw"]
         old = old_f.read_text(encoding="utf-8").splitlines() if old_f.exists() else []
         new = (d / r["raw"]).read_text(encoding="utf-8").splitlines()
         keep = lambda ls: [x for x in ls if not x.startswith("$ ")]  # noqa: E731
-        out.append((r["n"], r["title"], *line_diff(keep(old), keep(new))))
+        was = check_types(old)
+        added = [x for x in check_types(new) if x not in was] if was else []
+        out.append((r["n"], r["title"], *line_diff(keep(old), drop_types(keep(new), set(added))), added))
     return out
 
 
@@ -356,8 +404,10 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
     L += ["## Not checked", ""] + [f"- {x}" for x in NOT_CHECKED[a.task]] + [""]
     if since:
         L += [f"## What changed since {since[1]}", ""]
-        for n, title, diff, spacing in since[2]:
-            L += [f"### {n}. {title}", "", fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
+        for n, title, diff, spacing, added in since[2]:
+            L += [f"### {n}. {title}", ""]
+            L += [f"new check types (not a site change): {', '.join(added)}", ""] if added else []
+            L += [fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
             L += [f"{spacing} lines differ only in spacing", ""] if spacing else []
     L += ["## Findings", "", "<!-- One block per finding, in the format from SKILL.md. Nothing holds: write None. -->",
           "", "## Questions for the owner", "", "<!-- What only the owner can decide or knows. None: write None. -->",
@@ -666,6 +716,34 @@ def selftest():
             msg = str(e.code)
         c.eq("recheck of a report without the run.py line: a message, no traceback",
              msg, "not a task report: no run.py line (the final report cannot be re-checked; use a task report)")
+
+        # crawl.py gained two issue types: in a recheck they are a tool change, not a site change
+        types10 = ["not 200", "redirected", "noindex", "canonical points elsewhere", "no canonical", "duplicate title",
+                   "no meta description", "h1 count is not 1", "article without dateModified", "broken JSON-LD"]
+        table = lambda counts: "\n".join(f"  {k:<30} {v}" for k, v in counts.items())  # noqa: E731
+        head = "12 pages -> <out>/crawl.csv\n\nissue candidates (pages):\n"
+        argv = ["tech", "--sitemap", "https://ex.test/s.xml"]
+        oldtech = t / "ex.test" / "2026-12-04-tech"
+        oldtech.mkdir()
+        (oldtech / "report.md").write_text(f'<!-- run.py {json.dumps({"argv": argv})} -->\n', encoding="utf-8")
+        (oldtech / "01-crawl.txt").write_text(
+            f"$ python3 -I scripts/crawl.py x\n{head}{table({k: 0 for k in types10})}\nexit 0\n", encoding="utf-8")
+        (oldtech / "02-templates.txt").write_text("not run: no --template given\n", encoding="utf-8")
+        counts = {**{k: 0 for k in types10}, "noindex": 1, "soft 404": 0, "blocked by robots.txt": 2}
+        newout = (f"{head}{table(counts)}\n\nnoindex: 1\n  https://ex.test/a/\n\n"
+                  "blocked by robots.txt: 2\n  https://ex.test/b/\n  https://ex.test/c/\n")
+
+        def tech(cmd, **kw):
+            return R(0, newout) if Path(cmd[2]).name == "crawl.py" else fake(1)(cmd)
+
+        _, dt = ex(["recheck", str(oldtech / "report.md")], t, "2026-12-08", tech, quiet)
+        rep = (dt / "report.md").read_text()
+        changed = rep.split("### 1.")[1].split("### 2.")[0]
+        c.eq("recheck after new check types: named once as not a site change; only the real change in the diff",
+             ("new check types (not a site change): soft 404, blocked by robots.txt" in changed,
+              [x for x in changed.splitlines() if x[:1] in "+-" and x.strip()]),
+             (True, ["-  noindex                        0", "+  noindex                        1",
+                     "+", "+noindex: 1", "+  https://ex.test/a/"]))
     return c.done()
 
 

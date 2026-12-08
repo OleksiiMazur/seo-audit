@@ -7,24 +7,37 @@
 
 One GET at a time (default 1 s apart; 429 -> wait and retry once). Fields come from page.py.
 Dates come from JSON-LD Article/BlogPosting/NewsArticle (datePublished, dateModified).
+Besides the pages, two requests per site: robots.txt (read as Googlebot) before the pages, and one
+made-up address after them (does the site answer 200 for a page that does not exist?).
+A sitemap may be gzipped (.xml.gz). noindex counts from meta robots, meta googlebot and X-Robots-Tag.
+Words are `n/a` for text written mostly without spaces (Chinese, Japanese, Thai): a count would be wrong.
 The summary lists candidates, not verdicts: check each one by opening the page.
 """
+import gzip
 import csv
 import html as htmllib
 import json
 import re
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import Checks, Fetcher  # noqa: E402
+from ai_access import allowed, group_for, parse_robots, path_of, status_policy  # noqa: E402
+from common import Checks, Fetcher, canonical_elsewhere  # noqa: E402
 from page import analyse  # noqa: E402
+
+PROBE = "/seo-audit-no-such-page-404/"  # fixed, so a recheck asks for the same address
+SOFT404 = re.compile(r"\b404\b|not found|nicht gefunden|не знайдено", re.I)
+# X-Robots-Tag directives that carry a value after a colon (not a bot name)
+VALUE_DIRECTIVES = {"max-snippet", "max-image-preview", "max-video-preview", "unavailable_after"}
 
 ARTICLE = {"Article", "BlogPosting", "NewsArticle", "TechArticle"}
 FIELDS = ["url", "status", "final_url", "canonical", "canonical_elsewhere", "robots", "title", "title_len",
           "desc_len", "h1_count", "h1", "h2_count", "words", "jsonld_types", "jsonld_errors",
-          "date_published", "date_modified"]
+          "date_published", "date_modified", "x_robots", "redirect_steps", "redirect_codes", "robots_txt"]
 
 
 def locs(xml):
@@ -34,12 +47,19 @@ def locs(xml):
 def sitemap_urls(url, fetcher, depth=0, seen=None):
     """Page URLs from a sitemap or sitemap index (nested indexes up to 3 levels).
     seen: optional list that collects (sitemap url, HTTP status) for every sitemap fetched."""
-    status, _, xml = fetcher.get(url)
+    status, _, body = fetcher.get_bytes(url)
     if seen is not None:
         seen.append((url, status))
     if status != 200:
         print(f"sitemap {url}: HTTP {status}", file=sys.stderr)
         return []
+    if body[:2] == b"\x1f\x8b":  # gzip, whatever the file name says
+        try:
+            body = gzip.decompress(body)
+        except (OSError, EOFError) as e:
+            print(f"sitemap {url}: gzip that does not unpack ({e})", file=sys.stderr)
+            return []
+    xml = body.decode("utf-8", "replace")
     if "<sitemapindex" in xml and depth < 3:
         return [u for part in locs(xml) for u in sitemap_urls(part, fetcher, depth + 1, seen)]
     return locs(xml)
@@ -72,38 +92,66 @@ def article_dates(html):
     return pub, mod
 
 
-def row(url, status, final, html):
-    r = {"url": url, "status": status, "final_url": final if final and final != url else ""}
+def noindex_for_google(value, header=False):
+    """Does a robots value keep the page out of Google? `none` = noindex, nofollow.
+    In a header, `otherbot: noindex` is for that bot only; `googlebot: noindex` and a bare `noindex` count."""
+    scope = None
+    for tok in (value or "").lower().split(","):
+        tok = tok.strip()
+        m = re.match(r"([\w-]+)\s*:\s*(.*)", tok)
+        if header and m and m[1] not in VALUE_DIRECTIVES:
+            scope, tok = m[1], m[2].strip()
+        if tok in ("noindex", "none") and scope in (None, "googlebot"):
+            return True
+    return False
+
+
+def row(url, status, final, html, headers=None, hops=None):
+    hops = hops or []
+    xr = (headers or {}).get("x-robots-tag", [])
+    r = {"url": url, "status": status, "final_url": final if final and final != url else "",
+         "x_robots": " | ".join(xr), "redirect_steps": len(hops), "redirect_codes": ",".join(map(str, hops))}
     if status != 200 or not html:
         return r
     a = analyse(html)
     canon = a["canonical"][0] if a["canonical"] else ""
     h1 = [h[4:] for h in a["headings"] if h.startswith("h1:")]
     pub, mod = article_dates(html)
+    meta, gb = a["meta_robots"] or "", a["meta_googlebot"] or ""
+    noindex = [src for src, hit in (("meta robots", noindex_for_google(meta)), ("googlebot meta", noindex_for_google(gb)),
+                                    ("X-Robots-Tag", any(noindex_for_google(x, header=True) for x in xr))) if hit]
     r.update({
         "canonical": canon,
-        "canonical_elsewhere": bool(canon) and canon.rstrip("/") != (final or url).rstrip("/"),
-        "robots": a["meta_robots"] or "",
+        "canonical_elsewhere": canonical_elsewhere(final or url, canon),
+        "robots": "; ".join(x for x in (meta, gb and f"googlebot: {gb}") if x),
+        "_noindex": noindex,
+        "_soft404": bool(SOFT404.search(f'{a["title"]} {" ".join(h1)}')),
         "title": a["title"], "title_len": len(a["title"]),
         "desc_len": len(a["meta_description"] or ""),
         "h1_count": a["h1_count"], "h1": h1[0] if h1 else "",
         "h2_count": sum(1 for h in a["headings"] if h.startswith("h2:")),
-        "words": a["visible_words"],
+        "words": "n/a" if a["_nospace_share"] > 0.5 else a["visible_words"],
         "jsonld_types": "|".join(a["jsonld_types"]), "jsonld_errors": a["jsonld_parse_errors"],
         "date_published": pub, "date_modified": mod,
     })
     return r
 
 
-def summary(rows, every=False):
+def summary(rows, every=False, site=None):
     """{issue: [urls]} for the report. Only pages that answered 200 are judged on content.
-    every=True keeps the issues with no pages too, so the report always lists the same rows."""
+    site: what crawl() learned about the site as a whole (the made-up address).
+    every=True keeps the issues with no pages too, so the report always lists the same rows.
+    New types go last, so the order of the older ones never changes."""
     ok = [r for r in rows if r["status"] == 200]
     titles = Counter(r["title"] for r in ok if r.get("title"))
+    codes = lambda r: f' ({r["redirect_codes"]})' if r.get("redirect_codes") else ""  # noqa: E731
+    src = lambda r: "" if r["_noindex"] == ["meta robots"] else f' ({", ".join(r["_noindex"])})'  # noqa: E731
+    probes = [f"{u} (a made-up address answered 200" + (f", after {c} to {fin})" if c else ")")
+              for u, st, fin, c in (site or {}).get("probes", []) if st == 200]
     issues = {
         "not 200": [f'{r["url"]} ({r["status"]})' for r in rows if r["status"] != 200],
-        "redirected": [f'{r["url"]} -> {r["final_url"]}' for r in rows if r.get("final_url")],
-        "noindex": [r["url"] for r in ok if "noindex" in r.get("robots", "").lower()],
+        "redirected": [f'{r["url"]} -> {r["final_url"]}{codes(r)}' for r in rows if r.get("final_url")],
+        "noindex": [r["url"] + src(r) for r in ok if r.get("_noindex")],
         "canonical points elsewhere": [f'{r["url"]} -> {r["canonical"]}' for r in ok if r.get("canonical_elsewhere")],
         "no canonical": [r["url"] for r in ok if not r.get("canonical")],
         "duplicate title": [r["url"] for r in ok if titles.get(r.get("title")) and titles[r["title"]] > 1],
@@ -111,17 +159,51 @@ def summary(rows, every=False):
         "h1 count is not 1": [f'{r["url"]} ({r["h1_count"]})' for r in ok if r.get("h1_count") != 1],
         "article without dateModified": [r["url"] for r in ok if r.get("date_published") and not r.get("date_modified")],
         "broken JSON-LD": [r["url"] for r in ok if r.get("jsonld_errors")],
+        "soft 404": [r["url"] for r in ok if r.get("_soft404")] + probes,
+        "blocked by robots.txt": [r["url"] + ("" if r["robots_txt"] == "blocked" else r["robots_txt"][7:])
+                                  for r in rows if r.get("robots_txt", "").startswith("blocked")],
     }
     return issues if every else {k: v for k, v in issues.items() if v}
 
 
+def origin(url):
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.netloc}"
+
+
+def googlebot_access(status, text):
+    """path -> 'allowed' | 'blocked' | 'blocked (robots.txt HTTP 503)', the way Googlebot reads robots.txt
+    (RFC 9309 in ai_access.py: its own group replaces `*`; 4xx = no rules; 5xx or no answer = all blocked)."""
+    policy = status_policy(status)
+    if policy == "allow all":
+        return lambda path: "allowed"
+    if policy == "block all":
+        why = f"blocked (robots.txt {'HTTP ' if isinstance(status, int) else ''}{status})"
+        return lambda path: why
+    rules = group_for(parse_robots(text)[0], "googlebot")[1]
+    return lambda path: "allowed" if allowed(rules, path) else "blocked"
+
+
 def crawl(urls, out, fetcher):
-    rows = [row(u, *fetcher.get(u)) for u in urls]
+    """(rows, site). Per site: robots.txt before the pages, one made-up address after them."""
+    sites = list(dict.fromkeys(origin(u) for u in urls))
+    access = {o: googlebot_access(*fetcher.get(o + "/robots.txt")[::2]) for o in sites}
+    rows = []
+    for u in urls:
+        st, final, html = fetcher.get(u)
+        r = row(u, st, final, html, getattr(fetcher, "last_headers", {}), getattr(fetcher, "last_hops", []))
+        r["robots_txt"] = access[origin(u)](path_of(u))
+        rows.append(r)
+    probes = []
+    for o in sites:
+        st, final, _ = fetcher.get(o + PROBE)
+        hops = ",".join(map(str, getattr(fetcher, "last_hops", [])))
+        probes.append((o + PROBE, st, final, hops))
     with open(out, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()
         w.writerows({k: r.get(k, "") for k in FIELDS} for r in rows)
-    return rows
+    return rows, {"probes": probes}
 
 
 def selftest():
@@ -144,6 +226,10 @@ def selftest():
         def get(self, url):
             return (200, url, site[url]) if url in site else (404, url, "")
 
+        def get_bytes(self, url):
+            st, u, text = self.get(url)
+            return st, u, text.encode()
+
     f = FakeFetcher()
     urls = sitemap_urls("https://e.test/sitemap.xml", f)
     c.eq("sitemap index -> urls, &amp; unescaped, trimmed", urls, ["https://e.test/a/?x=1&y=2", "https://e.test/b/", "https://e.test/gone/"])
@@ -158,8 +244,8 @@ def selftest():
     c.eq("h1 count shown", s["h1 count is not 1"], ["https://e.test/b/ (2)"])
     c.eq("article without dateModified", s["article without dateModified"], ["https://e.test/a/?x=1&y=2"])
     every = summary(rows, every=True)
-    c.eq("every=True: all 10 issue types, the empty ones as []",
-         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (10, True, []))
+    c.eq("every=True: all 12 issue types, the empty ones as []",
+         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (12, True, []))
     import contextlib
     import io
     site["https://e.test/empty.xml"] = "<urlset></urlset>"
@@ -169,7 +255,93 @@ def selftest():
     c.eq("0 pages from the sitemap -> exit 1 with the reason (HTTP code or no <loc>)",
          (codes, "0 pages from the sitemap: https://e.test/missing.xml: HTTP 404" in buf.getvalue(),
           "0 pages from the sitemap: no <loc> in it" in buf.getvalue()), ([1, 1], True, True))
+    blind_spots(c)
     return c.done()
+
+
+def blind_spots(c):
+    """The eight blind spots of 07.12, each with an answer worked out by hand."""
+    import gzip
+    n = "https://n.test"
+    page = lambda head="", body="<h1>x</h1>": f"<html><head><title>T</title>{head}</head><body>{body}</body></html>"  # noqa: E731
+    urls = ["/rel-self/", "/rel-other/", "/gb/", "/xr/", "/xr-other/", "/zh/", "/uk/", "/old/", "/gone-soft/",
+            "/nogoogle/x/", "/private/"]
+    sm = "<urlset>" + "".join(f"<url><loc>{n}{u}</loc></url>" for u in urls) + "</urlset>"
+    # url -> (status, body, headers, hops, final)
+    site = {
+        "/sitemap.xml.gz": (200, gzip.compress(sm.encode()), {}, [], None),
+        "/robots.txt": (200, "User-agent: *\nDisallow: /private/\n\nUser-agent: Googlebot\nDisallow: /nogoogle/\n", {}, [], None),
+        "/rel-self/": (200, page('<link rel="canonical" href="/rel-self/">'), {}, [], None),
+        "/rel-other/": (200, page('<link rel="canonical" href="/rel-self/">'), {}, [], None),
+        "/gb/": (200, page('<meta name="googlebot" content="noindex">'), {}, [], None),
+        "/xr/": (200, page(), {"x-robots-tag": ["noindex"]}, [], None),
+        "/xr-other/": (200, page(), {"x-robots-tag": ["otherbot: noindex", "nofollow"]}, [], None),
+        "/zh/": (200, page(body="<h1>标题</h1><p>我们的网站很快，欢迎访问。</p>"), {}, [], None),
+        "/uk/": (200, page(body="<h1>Заголовок</h1><p>Привіт світ, як справи</p>"), {}, [], None),
+        "/old/": (200, page(), {}, [301, 302], "/new/"),
+        "/gone-soft/": (200, page(head="", body="<h1>Seite nicht gefunden</h1>"), {}, [], None),
+        "/nogoogle/x/": (200, page(), {}, [], None),
+        "/private/": (200, page(), {}, [], None),
+        PROBE: (200, page(), {}, [], None),
+    }
+    log = []
+
+    class Fake:
+        last_headers, last_hops = {}, []
+
+        def get_bytes(self, url):
+            log.append(url[len(n):])
+            st, body, h, hops, final = site.get(url[len(n):], (404, "", {}, [], None))
+            self.last_headers, self.last_hops = h, hops
+            return st, n + final if final else url, body if isinstance(body, bytes) else body.encode()
+
+        def get(self, url):
+            st, u, b = self.get_bytes(url)
+            return st, u, b.decode()
+
+    f = Fake()
+    got = sitemap_urls(n + "/sitemap.xml.gz", f)
+    c.eq("2. gzip sitemap -> its pages (was 0)", len(got), 11)
+    import contextlib
+    import io
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "c.csv"
+        log.clear()
+        rows, site_info = crawl(got, out, f)
+        with open(out, encoding="utf-8") as fh:
+            csv_rows = {r["url"][len(n):]: r for r in csv.DictReader(fh)}
+    c.eq("polite: robots.txt first, the pages, one made-up address last; each once",
+         (log[0], log[-1], len(log)), ("/robots.txt", PROBE, 13))
+    issues = summary(rows, site=site_info, every=True)
+    c.eq("1. relative canonical: to itself not elsewhere, to another page elsewhere",
+         issues["canonical points elsewhere"], [f"{n}/rel-other/ -> /rel-self/"])
+    c.eq("3-4. noindex from meta googlebot and from X-Robots-Tag; another bot's header is not Google's",
+         issues["noindex"], [f"{n}/gb/ (googlebot meta)", f"{n}/xr/ (X-Robots-Tag)"])
+    c.eq("3-4. columns robots and x_robots show where it came from",
+         (csv_rows["/gb/"]["robots"], csv_rows["/xr/"]["x_robots"], csv_rows["/xr-other/"]["x_robots"]),
+         ("googlebot: noindex", "noindex", "otherbot: noindex | nofollow"))
+    c.eq("5. words: Chinese n/a, Ukrainian counted as before (Заголовок 1 + 4)",
+         (csv_rows["/zh/"]["words"], csv_rows["/uk/"]["words"]), ("n/a", "5"))
+    c.eq("6. redirect chain: steps and codes in the csv and in the issue line",
+         (csv_rows["/old/"]["redirect_steps"], csv_rows["/old/"]["redirect_codes"], issues["redirected"]),
+         ("2", "301,302", [f"{n}/old/ -> {n}/new/ (301,302)"]))
+    c.eq("7. soft 404: a 200 page titled 'not found', and the made-up address answering 200",
+         issues["soft 404"], [f"{n}/gone-soft/", f"{n}{PROBE} (a made-up address answered 200)"])
+    c.eq("8. robots.txt: Googlebot's own group replaces *, so /private/ is open and /nogoogle/ is not",
+         (issues["blocked by robots.txt"], csv_rows["/private/"]["robots_txt"]),
+         ([f"{n}/nogoogle/x/"], "allowed"))
+    site["/robots.txt"] = (503, "", {}, [], None)
+    site[PROBE] = (404, "", {}, [], None)
+    with tempfile.TemporaryDirectory() as tmp:
+        rows, site_info = crawl([n + "/uk/"], Path(tmp) / "c.csv", f)
+    issues = summary(rows, site=site_info, every=True)
+    c.eq("8. robots.txt 503: Google treats every page as blocked; a real 404 for the made-up address",
+         (issues["blocked by robots.txt"], issues["soft 404"]), ([f"{n}/uk/ (robots.txt HTTP 503)"], []))
+    with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
+        main(["--sitemap", n + "/sitemap.xml.gz", str(Path(tmp) / "c.csv")], f)
+    table = [x for x in buf.getvalue().splitlines() if re.match(r"  \S.*\s\d+$", x)][:12]
+    c.eq("the count table lists all 12 types, old ones first in the old order, new ones last",
+         [x.split("  ")[1].strip() for x in table][-3:], ["broken JSON-LD", "soft 404", "blocked by robots.txt"])
 
 
 def main(a, fetcher=None):
@@ -186,9 +358,9 @@ def main(a, fetcher=None):
     if not urls:
         print(no_pages(seen) if seen else "0 pages: the URL list is empty")
         return 1
-    rows = crawl(urls, out, fetcher)
+    rows, site = crawl(urls, out, fetcher)
     print(f"{len(rows)} pages -> {out}\n\nissue candidates (pages):")
-    issues = summary(rows, every=True)
+    issues = summary(rows, every=True, site=site)
     for issue, items in issues.items():
         print(f"  {issue:<30} {len(items)}")
     for issue, items in ((k, v) for k, v in issues.items() if v):

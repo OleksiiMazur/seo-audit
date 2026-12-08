@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 UA = "Mozilla/5.0 (compatible; seo-audit/0.1; +https://github.com/OleksiiMazur/seo-audit)"
 
@@ -32,34 +33,73 @@ def read_key(name, env=None):
     return p.read_text().strip()
 
 
+class _Hops(urllib.request.HTTPRedirectHandler):
+    """Follows redirects like urllib does, and writes down the code of every step."""
+
+    def __init__(self):
+        self.codes = []
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.codes.append(code)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Fetcher:
     """One GET at a time with a pause between requests; on 429/503 waits (Retry-After) and retries once.
-    Many sites rate-limit parallel crawling; an audit must not look like an attack."""
+    Many sites rate-limit parallel crawling; an audit must not look like an attack.
+    After each request: last_hops = redirect codes in order ([301, 302]), last_headers = the final
+    answer's headers ({lowercase name: [values]})."""
 
     def __init__(self, delay=1.0, ua=UA, timeout=30, sleep=time.sleep, opener=None):
         self.delay, self.ua, self.timeout, self.sleep = delay, ua, timeout, sleep
-        self.opener = opener or urllib.request.urlopen
+        self.chain = _Hops()
+        self.opener = opener or urllib.request.build_opener(self.chain).open
         self._last = None
+        self.last_hops, self.last_headers = [], {}
 
-    def get(self, url):
-        """(status, final_url, text). Network errors -> (\"ERR <reason>\", \"\", \"\")."""
+    @staticmethod
+    def _headers(h):
+        if not h:
+            return {}
+        return {k.lower(): h.get_all(k) if hasattr(h, "get_all") else [h[k]] for k in dict.fromkeys(h.keys())}
+
+    def get_bytes(self, url):
+        """(status, final_url, body bytes). Network errors -> (\"ERR <reason>\", \"\", b\"\")."""
         for attempt in (1, 2):
             if self._last is not None:
                 self.sleep(self.delay)
             self._last = url
+            self.chain.codes, self.last_headers = [], {}
             req = urllib.request.Request(url, headers={"User-Agent": self.ua})
             try:
                 with self.opener(req, timeout=self.timeout) as r:
-                    return r.status, r.geturl(), r.read().decode("utf-8", "replace")
+                    self.last_hops, self.last_headers = list(self.chain.codes), self._headers(getattr(r, "headers", None))
+                    return r.status, r.geturl(), r.read()
             except urllib.error.HTTPError as e:
+                self.last_hops, self.last_headers = list(self.chain.codes), self._headers(e.headers)
                 if e.code in (429, 503) and attempt == 1:
                     wait = e.headers.get("Retry-After", "") if e.headers else ""
                     self.sleep(int(wait) if wait.isdigit() else 30)
                     continue
-                return e.code, url, ""
+                return e.code, url, b""
             except Exception as e:  # noqa: BLE001 - timeouts, DNS, TLS
-                return f"ERR {e.__class__.__name__}", "", ""
-        return 429, url, ""
+                self.last_hops = list(self.chain.codes)
+                return f"ERR {e.__class__.__name__}", "", b""
+        return 429, url, b""
+
+    def get(self, url):
+        """(status, final_url, text). Network errors -> (\"ERR <reason>\", \"\", \"\")."""
+        status, final, body = self.get_bytes(url)
+        return status, final, body.decode("utf-8", "replace")
+
+
+def canonical_elsewhere(page_url, canonical):
+    """True when the canonical names another URL than the page. A relative href is resolved against the
+    page URL; scheme and host compare without case; a trailing slash and a #fragment do not count."""
+    if not canonical or not canonical.strip():
+        return False
+    key = lambda u: (u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query)  # noqa: E731
+    return key(urlsplit(page_url)) != key(urlsplit(urljoin(page_url, canonical.strip())))
 
 
 def load(src, fetcher=None):
@@ -126,6 +166,57 @@ def selftest():
     c.eq("pauses: Retry-After 7, then delay 1.5", slept, [7, 1.5])
     os.environ["SEO_AUDIT_TEST_KEY"] = " abc \n"
     c.eq("key from env, trimmed", read_key("nope", "SEO_AUDIT_TEST_KEY"), "abc")
+
+    # canonical: by hand, a relative href is resolved against the page URL before comparing
+    page_url = "https://E.test/a/"
+    c.eq("canonical: relative to itself, host case, no slash, #fragment -> not elsewhere",
+         [canonical_elsewhere(page_url, x) for x in ("/a/", "https://e.TEST/a", "/a/#top", "", "a")],
+         [False, False, False, False, True])  # "a" from /a/ is /a/a
+    c.eq("canonical: relative to another page, other host, other query -> elsewhere",
+         [canonical_elsewhere(page_url, x) for x in ("/b/", "https://www.e.test/a/", "/a/?p=2")],
+         [True, True, True])
+
+    # a real local server (127.0.0.1, no internet): 301 -> 302 -> 200, headers, bytes
+    import gzip
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            to = {"/r1": (301, "/r2"), "/r2": (302, "/ok")}.get(self.path)
+            if to:
+                self.send_response(to[0])
+                self.send_header("Location", to[1])
+                self.end_headers()
+                return
+            body = gzip.compress(b"<urlset/>") if self.path == "/s.xml.gz" else b"fine"
+            self.send_response(200 if self.path in ("/ok", "/s.xml.gz") else 404)
+            if self.path == "/ok":
+                self.send_header("X-Robots-Tag", "noindex")
+                self.send_header("X-Robots-Tag", "otherbot: nofollow")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    f = Fetcher(delay=0)
+    f.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), f.chain).open  # no proxy for 127.0.0.1
+    got = f.get(base + "/r1")
+    c.eq("redirects: 301 -> 302 -> 200, final URL, the codes in order",
+         (got, f.last_hops), ((200, base + "/ok", "fine"), [301, 302]))
+    c.eq("headers of the last answer, a repeated header kept as a list",
+         f.last_headers.get("x-robots-tag"), ["noindex", "otherbot: nofollow"])
+    f.get(base + "/ok")
+    c.eq("no redirect -> no hops", f.last_hops, [])
+    c.eq("get_bytes: a gzip body unchanged (get would decode it to text)",
+         f.get_bytes(base + "/s.xml.gz")[2][:2], b"\x1f\x8b")
+    c.eq("404: status, empty body, hops reset", (f.get(base + "/nope")[0], f.last_hops), (404, []))
+    srv.shutdown()
     return c.done()
 
 

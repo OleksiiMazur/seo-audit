@@ -38,7 +38,7 @@ Audit a site from the outside and report only what can be proven.
 | Task | Command | Inputs | Steps, always in this order |
 |---|---|---|---|
 | speed | `python3 -I scripts/run.py speed <urls>` | 3-5 key URLs: home, top template, top article | `psi.py` (real users CrUX p75, lab median of 3, heaviest files), then `page.py` per URL (blocking scripts and CSS, images) |
-| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>]` | sitemap; optional: pages of one template | `crawl.py` (10 issue types, every one listed with its count), then `template_compare.py` |
+| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>]` | sitemap; optional: pages of one template | `crawl.py` (12 issue types, every one listed with its count; robots.txt read as Googlebot, one made-up address for soft 404), then `template_compare.py` |
 | ai | `python3 -I scripts/run.py ai <urls> [--queries <file> --country <CC> [--name <Brand>]]` | key URLs; optional: queries people ask (paid, about $0.04 each, cap `--max-usd`, default 1) | `ai_access.py` (robots.txt per bot; HTML without JavaScript vs rendered), then `ai_citations.py`, then the same with `--force-search` for the queries answered from memory |
 | gsc | `python3 -I scripts/run.py gsc --site sc-domain:<domain>` | Search Console read access | performance by page, by query; queries at position 4-20 and several pages on one query |
 | recheck | `python3 -I scripts/run.py recheck out/<host>/<date>-<task>/report.md` | an earlier report | the same task with the same inputs, plus "What changed" per step |

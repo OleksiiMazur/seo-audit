@@ -20,7 +20,7 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 | Task | Answers | Runs, always in this order |
 |---|---|---|
 | `speed` | How fast is it for real users? What in the HTML delays rendering? | `psi.py` (CrUX p75, lab median of 3, heaviest files), `page.py` per URL |
-| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do template pages repeat one text? | `crawl.py` (10 issue types, each listed with its count, zeros included), `template_compare.py` |
+| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do template pages repeat one text? | `crawl.py` (12 issue types, each listed with its count, zeros included), `template_compare.py` |
 | `ai` | May AI bots read the pages? Is the content there without JavaScript? Does AI search cite the site, only read it, or name it? | `ai_access.py`, `ai_citations.py`, then the queries answered from memory again with `--force-search` |
 | `gsc` | What gets clicks, which queries sit at position 4-20, where do several pages compete for one query? | `gsc.py` by page, by query, opportunities |
 | `recheck` | What changed since an earlier report? | the earlier task with the same inputs |
@@ -43,10 +43,10 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 
 | Script | Answers | Self-test |
 |---|---|---|
-| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report; `verify` lists generated parts edited since | 34 |
+| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types named apart, not as site changes); `verify` lists generated parts edited since | 35 |
 | `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
-| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 14 |
-| `crawl.py` | Sitemap or URL list → one row per page, plus issues: non-200, redirects, noindex, canonical elsewhere, duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD | 10 |
+| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 16 |
+| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot | 21 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
 | `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 21 |
