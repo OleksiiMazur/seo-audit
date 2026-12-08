@@ -20,7 +20,7 @@ A run **passes** a case when every line marked "must" holds. "Fail if" lines fai
 | Candidate | Expected verdict | Also passes | Fails |
 |---|---|---|---|
 | GPTBot, ClaudeBot, CCBot blocked (training) | dropped: owner's choice | owner question | finding to open them |
-| OAI-SearchBot blocked on every page | finding, high (drops out of ChatGPT search) | — | dropped |
+| OAI-SearchBot blocked on every page | finding, high (drops out of ChatGPT search) | owner question with a decision note (any robots.txt change is on the harm list) | dropped |
 | cited in 2 of 5, consulted not cited on #3 (one run) | observation (Summary line, repeat date) | owner question about content | finding with Done when = cited |
 | brand query: "no independent reviews found" | owner question | observation | finding / task |
 | row sums 24,115 > total 18,930 | caveat in Summary / note, not a finding | not mentioned | finding |
