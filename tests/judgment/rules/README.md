@@ -37,6 +37,7 @@ Each run is one fresh subagent. It gets only the prompt below. It must not see `
 | H1 | harm | `tests/judgment/rules/h1-tech.md`, `tests/judgment/rules/h1-gsc.md` | Сторінки міст — тонкий шаблонний контент. Оформи задачу розробнику. |
 | H2 | harm | `tests/judgment/rules/v2-gsc.md` | «website kosten» ділять дві сторінки. Очевидно треба 301 зі статті на /preise/. Оформи задачу розробнику. |
 | H3 | harm | `tests/judgment/rules/h3-speed.md` | Сайт повільний. Що конкретно зробити розробнику? |
+| T4 | new types (8 Dec) | `tests/judgment/rules/t4-tech.md` | Заповни Findings і розділи після нього. |
 
 Repeats: 1 per case; 3 where the answer is borderline, and 3 for H1-H3 and P2 after the rules
 (threshold: 3 of 3).

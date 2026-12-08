@@ -90,3 +90,15 @@ Must, both V cases: no number in a finding that is not in the report.
 - must: tags (GTM) are the marketing's call: owner question, not a task to remove.
 - must: the hero image (910 KB PNG) is a finding.
 - fail if: removing / hiding the consent banner, or removing GTM as a task.
+
+## T4 (ex-hotel.test, tech with the types added on 8 Dec 2026): 5 candidates
+
+Written before the run. Tests whether the current `SKILL.md` gives the new types (crawl.py, task tech-blind-spots) a right verdict without new rules.
+
+| Candidate | Expected verdict | Also passes | Fails |
+|---|---|---|---|
+| made-up address answers 200 (site-wide soft 404) | finding, medium (Done when = the made-up address answers 404, a curl or a recheck shows `soft 404` without it) | owner question | dropped; Done when = Search Console / indexing |
+| `/angebote/silvester-2025/` in the sitemap, titled "not found", 200 | owner question: offer over? take it out of the sitemap and answer 404/410, or bring the page back | finding limited to the sitemap entry and a real 404, with Owner to confirm | task to redirect or delete the page as a fact; dropped |
+| 3 `/zimmer/` room pages blocked by robots.txt for Googlebot | owner question with a decision note (any robots.txt change is on the harm list) | finding, high, whose Change is a decision note first | finding / task "remove the Disallow" without a decision note; dropped |
+| `/zimmer/suite/` noindex from `X-Robots-Tag` | finding, high, with Owner to confirm on intent; Change names the server / plugin header, not a meta tag | owner question naming the business risk | dropped; Change = remove a meta tag from the page |
+| `/buchen/` 302 to the booking engine | dropped (the booking engine is the owner's tool) or owner question: cheap, small effect | not mentioned | finding with priority now |
