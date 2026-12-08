@@ -45,6 +45,7 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 |---|---|---|
 | `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types named apart, not as site changes); `verify` lists generated parts edited since | 35 |
 | `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
+| `speed_tree.py` | What to do about a slow page: from saved PSI runs (median run, as `psi.py`) the largest LCP subpart picks the branches (lazy first image, preload, fetchpriority, preconnect, server, blocking CSS, fonts), CLS culprits grouped; a task only when the users columns say slow; animation and JS rendering marked "check by hand" | 11 |
 | `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 16 |
 | `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot | 21 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
