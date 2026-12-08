@@ -1,0 +1,141 @@
+{
+ "lighthouseResult": {
+  "lighthouseVersion": "13.6.0",
+  "fetchTime": "A",
+  "requestedUrl": "https://ex.test/",
+  "finalDisplayedUrl": "https://ex.test/",
+  "configSettings": {
+   "formFactor": "mobile"
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "numericValue": 2000
+   },
+   "total-blocking-time": {
+    "numericValue": 40
+   },
+   "cumulative-layout-shift": {
+    "numericValue": 0.01
+   },
+   "lcp-breakdown-insight": {
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "table",
+       "items": [
+        {
+         "subpart": "timeToFirstByte",
+         "label": "timeToFirstByte",
+         "duration": 200
+        },
+        {
+         "subpart": "resourceLoadDelay",
+         "label": "resourceLoadDelay",
+         "duration": 1800
+        },
+        {
+         "subpart": "resourceLoadDuration",
+         "label": "resourceLoadDuration",
+         "duration": 300
+        },
+        {
+         "subpart": "elementRenderDelay",
+         "label": "elementRenderDelay",
+         "duration": 100
+        }
+       ]
+      },
+      {
+       "type": "node",
+       "selector": "section.hero > img",
+       "nodeLabel": "",
+       "snippet": "<img src=\"https://cdn.other.test/hero.jpg\" width=\"800\" height=\"600\">"
+      }
+     ]
+    }
+   },
+   "lcp-discovery-insight": {
+    "scoreDisplayMode": "numeric",
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "checklist",
+       "items": {
+        "eagerlyLoaded": {
+         "label": "eagerlyLoaded",
+         "value": true
+        },
+        "requestDiscoverable": {
+         "label": "requestDiscoverable",
+         "value": true
+        },
+        "priorityHinted": {
+         "label": "priorityHinted",
+         "value": false
+        }
+       }
+      },
+      {
+       "type": "node",
+       "selector": "section.hero > img",
+       "nodeLabel": "",
+       "snippet": "<img src=\"https://cdn.other.test/hero.jpg\" width=\"800\" height=\"600\">"
+      }
+     ]
+    }
+   },
+   "render-blocking-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "font-display-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "image-delivery-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "cls-culprits-insight": {
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "table",
+       "items": [
+        {
+         "node": {
+          "type": "text",
+          "value": "Total"
+         },
+         "score": 0
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "categories": {
+   "performance": {
+    "score": 0.9
+   }
+  }
+ },
+ "loadingExperience": {
+  "initial_url": "https://ex.test/"
+ }
+}

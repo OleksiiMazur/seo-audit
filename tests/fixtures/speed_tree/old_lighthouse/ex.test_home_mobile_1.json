@@ -1,0 +1,30 @@
+{
+ "lighthouseResult": {
+  "lighthouseVersion": "12.0.0",
+  "fetchTime": "A",
+  "requestedUrl": "https://ex.test/",
+  "finalDisplayedUrl": "https://ex.test/",
+  "configSettings": {
+   "formFactor": "mobile"
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "numericValue": 2000
+   },
+   "total-blocking-time": {
+    "numericValue": 40
+   },
+   "cumulative-layout-shift": {
+    "numericValue": 0.01
+   }
+  },
+  "categories": {
+   "performance": {
+    "score": 0.9
+   }
+  }
+ },
+ "loadingExperience": {
+  "initial_url": "https://ex.test/"
+ }
+}

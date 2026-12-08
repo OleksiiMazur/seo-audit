@@ -1,0 +1,115 @@
+{
+ "lighthouseResult": {
+  "lighthouseVersion": "13.6.0",
+  "fetchTime": "A",
+  "requestedUrl": "https://ex.test/",
+  "finalDisplayedUrl": "https://ex.test/",
+  "configSettings": {
+   "formFactor": "mobile"
+  },
+  "audits": {
+   "largest-contentful-paint": {
+    "numericValue": 2000
+   },
+   "total-blocking-time": {
+    "numericValue": 40
+   },
+   "cumulative-layout-shift": {
+    "numericValue": 0.01
+   },
+   "lcp-breakdown-insight": {
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "table",
+       "items": [
+        {
+         "subpart": "timeToFirstByte",
+         "label": "timeToFirstByte",
+         "duration": 300
+        },
+        {
+         "subpart": "elementRenderDelay",
+         "label": "elementRenderDelay",
+         "duration": 400
+        }
+       ]
+      },
+      {
+       "type": "node",
+       "selector": "h1",
+       "nodeLabel": "",
+       "snippet": "<h1>"
+      }
+     ]
+    }
+   },
+   "lcp-discovery-insight": {
+    "scoreDisplayMode": "notApplicable"
+   },
+   "render-blocking-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "font-display-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "image-delivery-insight": {
+    "scoreDisplayMode": "metricSavings",
+    "details": {
+     "type": "table",
+     "items": []
+    }
+   },
+   "cls-culprits-insight": {
+    "scoreDisplayMode": "informative",
+    "details": {
+     "type": "list",
+     "items": [
+      {
+       "type": "table",
+       "items": [
+        {
+         "node": {
+          "type": "text",
+          "value": "Total"
+         },
+         "score": 0
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "categories": {
+   "performance": {
+    "score": 0.9
+   }
+  }
+ },
+ "loadingExperience": {
+  "initial_url": "https://ex.test/"
+ },
+ "originLoadingExperience": {
+  "metrics": {
+   "LARGEST_CONTENTFUL_PAINT_MS": {
+    "percentile": 3100,
+    "category": "SLOW"
+   },
+   "CUMULATIVE_LAYOUT_SHIFT_SCORE": {
+    "percentile": 2,
+    "category": "FAST"
+   }
+  }
+ }
+}
