@@ -53,6 +53,18 @@ A full audit is speed, tech, ai, gsc, in this order. A task without its access (
 4. Write findings into the report's Findings section, in the format below. Nothing holds: write "None".
 5. Going deeper to explain a finding is allowed (a DevTools trace with `trace_window.py`, `links.py` on a Screaming Frog export, `page.py --links`, `gsc.py inspect`). Its command goes into that finding's Reproduce line; it never becomes a new section of the report.
 
+## Reading a recheck
+
+The recheck lists changed lines; it carries no findings over. In the recheck's Findings section, give every finding of the earlier report one status line, before any new finding. Write "None" only when the earlier report had no findings and nothing new holds.
+
+The status comes from the finding's `Done when` line; for a finding without one, from the line its `Seen` quotes:
+- `fixed`: that line now shows the expected value (count 0, bot allowed, flag gone) in a step that ran.
+- `partly`: a count went down but not to the expected value (noindex 3 → 1). Name what is left.
+- `still there`: the line is the same or worse.
+- `not re-checked`: the step was dropped, failed or did not run. Fix the input or the tool and run the task again.
+
+One line per finding: `<title>: <status>, <old> → <new> (out/<host>/<date>-<task>-recheck/, step N)`.
+
 ## Final report (full audit)
 
 `out/<host>/<date>-report.md`, always these sections in this order:
