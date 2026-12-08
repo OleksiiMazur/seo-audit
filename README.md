@@ -7,11 +7,11 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 ## How it works
 
 ```
- run.py <task> ──► self-tests ──► fixed steps ─────────────► report.md
-                   (a failing     one polite request         the same sections every run;
-                    script's       at a time                  a step that cannot run stays
-                    step is                                   in its place and says why;
-                    dropped)                                  Findings: written by you or the agent
+ run.py <task> ──► self-tests ──► preflight ──► fixed steps ──► report.md
+                   (a failing     (site, keys,    one polite       the same sections every run;
+                    script's       access,        request at       a step that cannot run stays
+                    step is        Chrome,        a time           in its place and says why;
+                    dropped)       money/quota)                    Findings: written by you or the agent
                                                                      │
  run.py recheck <report.md> ◄────────────────────────────────────────┘
    the same task with the same inputs, plus "What changed" per step
@@ -24,6 +24,8 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 | `ai` | May AI bots read the pages? Is the content there without JavaScript? Does AI search cite the site, only read it, or name it? | `ai_access.py`, `ai_citations.py`, then the queries answered from memory again with `--force-search` |
 | `gsc` | What gets clicks, which queries sit at position 4-20, where do several pages compete for one query? | `gsc.py` by page, by query, opportunities |
 | `recheck` | What changed since an earlier report? | the earlier task with the same inputs |
+
+**Preflight.** After the self-tests, `run.py` checks that the task's tools answer right now: the site gives a real page to our User-Agent (not a 403 or a bot check), the sitemap has pages, the keys are there and accepted, the service account can read the Search Console property, Chrome is found, and the money and quotas cover the plan. A problem drops only the steps of that tool (with the reason, in place); a warning lets them run. `run.py <task> ... --preflight` runs only these checks, before a long or paid audit; it also sends one minimal paid request to confirm the OpenAI account has credits.
 
 A full audit is `speed`, `tech`, `ai`, `gsc`, in this order. The skill ([`.claude/skills/seo-audit/SKILL.md`](.claude/skills/seo-audit/SKILL.md)) holds six principles, the tasks and the report format:
 
@@ -79,6 +81,8 @@ Keys never live in the repo. Each script reads an environment variable or a file
 | Search Console service account (read-only, "Restricted") | `GSC_SA_JSON` (path) | `gsc-sa.json` | `gsc.py` |
 | OpenAI API key | `OPENAI_API_KEY` | `openai-key` | `ai_citations.py` |
 
+**OpenAI balance.** The API cannot read the account balance, so `ai_citations.py` keeps its own ledger: one line per run in `<key folder>/ledger/openai-ledger.csv` (time, step, number of queries, USD; no query text and no site). After a top-up, write the time and the balance into `<key folder>/ledger/openai-balance`, e.g. `2026-12-07T10:00 10.00`. The preflight then shows about how much is left. It misses other programs on the same account: give seo-audit its own OpenAI project and key. Without the file the balance shows as unknown.
+
 The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses a commit that contains a known key format, the exact value of any file in the key folder, or a word from `<key folder>/denylist` (client names, personal e-mails). The denylist stays outside the repo too. Before publishing: `check_secrets.py --history`.
 
 ## Example
@@ -91,6 +95,15 @@ The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses
 - Whether a server or CDN blocks AI bots by User-Agent is not checked: that would mean pretending to be the bot. `ai_access.py` checks robots.txt and the HTML; the logs answer the rest.
 - AI-search results are a sample (one run per query, API model, not the ChatGPT app). Perplexity, Gemini and Google AI Overviews need a logged-in browser and are not automated here.
 - No Ahrefs/Semrush: backlink and keyword-volume data need paid API access.
+
+## Adding a step
+
+A new paid or rate-limited tool goes into `run.py` (or into a skill checklist) only with all of these, each with a self-test on faked answers:
+1. **probe**: is it connected; how much is left (a number or `unknown`), in which unit, from where (`api`, `ledger`, `unknown`);
+2. **plan**: how much this run takes, worst and typical case;
+3. **stop at the limit mid-run**: keep what is paid for, ask for nothing more, print `stopped: <tool> limit after k of N`, exit ≠ 0.
+
+The preflight rule is the same for every tool: left < typical plan → problem, the step does not run; left < worst plan → warning; unknown → shown as unknown, never as ok.
 
 ## License
 

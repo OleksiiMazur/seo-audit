@@ -86,6 +86,7 @@ Owner to confirm: <what only they can see>
 
 ## Casebook
 
+- **Google AI Overviews** are checked in a browser through MCP, not by `run.py`: follow [`ai-overviews.md`](ai-overviews.md), starting with its MCP preflight.
 - **A step says "not run" or "dropped".** Leave it; it is part of the report. Fix the input or the script, then run the whole task again, not that step alone.
 - **The person asks for a check no task covers** (hreflang across languages, one page in DevTools). Do it as a separate, named check with its command. Do not fold it into a task.
 - **Lab says 42, users say fine.** Report the users' number. Mention the lab run only if it explains something.
