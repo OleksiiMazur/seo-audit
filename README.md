@@ -54,6 +54,7 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 | `links.py` | Outside the tasks: links by destination pattern from a Screaming Frog export; re-check a random sample live | 5 |
 | `trace_window.py` | Outside the tasks: which script hosts kept the main thread busy during a slow click (from a DevTools trace) | 3 |
 | `check_secrets.py` | Pre-commit guard: blocks keys and private words before they reach git history | 12 |
+| `check_findings.py` | Lints a report's findings before a person sees them: every field of the finding format, each number of `Seen` present in its source file (a computed number with its formula), `Done when` a command or URL and no rankings in it, verdicts from the closed list, no `/home/` paths or key values | 11 |
 | `guard_out.py` | Claude Code hook (`.claude/settings.json`): Edit and Write may not touch a run folder's raw output, only its `report.md` and `extra/` | 2 |
 
 ```bash
