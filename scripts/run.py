@@ -28,6 +28,7 @@ import csv
 import datetime
 import difflib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -224,6 +225,24 @@ def new_dir(base, today, name):
     return d
 
 
+def squeeze(x):
+    """A line with spacing ignored; a table rule (only dashes) ignores its width too."""
+    s = " ".join(x.split())
+    return re.sub(r"-+", "-", s) if s and set(s) <= {"-", " "} else s
+
+
+def line_diff(old, new):
+    """Changed lines, old to new, and how many old lines differ from a new one only in spacing.
+    A removed line whose squeezed form is among the squeezed added lines (and vice versa) is left out;
+    matched as sets, not by position, so 3 removed vs 5 added still pair up."""
+    d = list(difflib.unified_diff(old, new, lineterm="", n=0))[2:]  # the first two are the ---/+++ headers
+    d = [x for x in d if not x.startswith("@@")]
+    side = {s: {squeeze(x[1:]) for x in d if x[0] == s} for s in "-+"}
+    other = {"-": "+", "+": "-"}
+    keep = [x for x in d if squeeze(x[1:]) not in side[other[x[0]]]]
+    return keep, sum(1 for x in d if x[0] == "-" and squeeze(x[1:]) in side["+"])
+
+
 def changes(old_dir, d, results):
     """Per step: changed lines between the earlier and this run's full output (commands left out)."""
     out = []
@@ -232,10 +251,27 @@ def changes(old_dir, d, results):
         old = old_f.read_text(encoding="utf-8").splitlines() if old_f.exists() else []
         new = (d / r["raw"]).read_text(encoding="utf-8").splitlines()
         keep = lambda ls: [x for x in ls if not x.startswith("$ ")]  # noqa: E731
-        diff = [x for x in difflib.unified_diff(keep(old), keep(new), lineterm="", n=0)
-                if not x.startswith(("---", "+++", "@@"))]
-        out.append((r["n"], r["title"], diff))
+        out.append((r["n"], r["title"], *line_diff(keep(old), keep(new))))
     return out
+
+
+def portable(argv, log):
+    """The argv the report keeps: a file inside the repo relative to it, so the hidden line has no home path."""
+    out = []
+    for x in argv:
+        if x.startswith("/") and Path(x).is_file():
+            try:
+                x = str(Path(x).resolve().relative_to(ROOT))
+            except ValueError:
+                log(f"warning: {x} is outside the repo; the report keeps its absolute path")
+        out.append(x)
+    return out
+
+
+def at_root(argv):
+    """Relative file paths resolved from the repo root, whatever the current folder."""
+    return [str(ROOT / x) if "://" not in x and not x.startswith(("-", "/")) and (ROOT / x).is_file() else x
+            for x in argv]
 
 
 def render(a, argv, d, today, failed, results, since=None):
@@ -258,19 +294,24 @@ def render(a, argv, d, today, failed, results, since=None):
     L += ["## Not checked", ""] + [f"- {x}" for x in NOT_CHECKED[a.task]] + [""]
     if since:
         L += [f"## What changed since {since[1]}", ""]
-        for n, title, diff in since[2]:
+        for n, title, diff, spacing in since[2]:
             L += [f"### {n}. {title}", "", fence("\n".join(diff[:60]), "diff") if diff else "No change.", ""]
+            L += [f"{spacing} lines differ only in spacing", ""] if spacing else []
     L += ["## Findings", "", "<!-- One block per finding, in the format from SKILL.md. Nothing holds: write None. -->",
           ""]
     return "\n".join(L)
 
 
 def execute(argv, base=ROOT / "out", today=None, runner=subprocess.run, log=lambda m: print(m, file=sys.stderr)):
-    a, old = parse(argv), None
+    a, old = parse(at_root(argv)), None
     if a.task == "recheck":
         old = Path(a.report)
-        argv = json.loads(re.search(r"<!-- run.py (\{.*\}) -->", old.read_text(encoding="utf-8"))[1])["argv"]
-        a = parse(argv)
+        m = re.search(r"<!-- run.py (\{.*\}) -->", old.read_text(encoding="utf-8"))
+        if not m:
+            sys.exit("not a task report: no run.py line (the final report cannot be re-checked; use a task report)")
+        argv = json.loads(m[1])["argv"]
+    argv = portable(argv, log)
+    a = parse(at_root(argv))
     today = today or datetime.date.today().isoformat()
     d = new_dir(base / host(a), today, a.task + ("-recheck" if old else ""))
     failed = selftests(runner)
@@ -410,6 +451,56 @@ def selftest():
              ("2026-12-06-gsc-recheck", 2, 1, True, True))
         _, d4 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
         c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
+
+        def text(out):
+            def runner(cmd, **kw):
+                return fake(0)(cmd) if Path(cmd[2]).name == "selftest_all.py" else R(0, out)
+            return runner
+        narrow, wide = "page  pos\n----  ---\n/uk/  4.5\n", "page   pos\n----  ----\n/uk/   4.5\n"
+        _, d5 = execute(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-07", text(narrow), quiet)
+        _, d6 = execute(["recheck", str(d5 / "report.md")], t, "2026-12-08", text(wide), quiet)
+        rep = (d6 / "report.md").read_text()
+        part = rep[rep.index("## What changed"):rep.index("## Findings")]
+        c.eq("recheck: a wider column with the same numbers is no change, plus a spacing line",
+             (part.count("No change."), part.count("3 lines differ only in spacing")), (3, 3))
+    c.eq("diff: a widened table rule is spacing only, not a lost line",
+         line_diff(["page  pos", "----  ---"], ["page  pos", "----  ----"]), ([], 1))
+    c.eq("diff: a real change next to a width change stays as one pair",
+         line_diff(["x  y", "clicks 4"], ["x   y", "clicks 7"]), (["-clicks 4", "+clicks 7"], 1))
+    c.eq("diff: a removed line starting with two dashes is kept", line_diff(["-- note", "a"], ["a"]), (["--- note"], 0))
+    c.eq("diff: matched as sets, 3 removed vs 5 added, 2 differ only in spacing",
+         line_diff(["a  1", "b  2", "gone"], ["n1", "a 1", "n2", "b   2", "n3"]),
+         (["-gone", "+n1", "+n2", "+n3"], 2))
+
+    (ROOT / "out").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "out") as inside, tempfile.TemporaryDirectory() as tmp:
+        t, q = Path(tmp), Path(inside) / "q.txt"
+        q.write_text("alpha\n", encoding="utf-8")
+        seen = []
+
+        def files(cmd, **kw):
+            if Path(cmd[2]).name == "ai_citations.py":
+                seen.append((Path(kw["cwd"]) / cmd[3]).is_file())
+            return fake(0)(cmd, **kw)
+        _, d7 = execute(["ai", "https://ex.test/", "--queries", str(q)], t, "2026-12-07", files, quiet)
+        line = re.search(r"<!-- run.py .* -->", (d7 / "report.md").read_text())[0]
+        here = Path.cwd()
+        try:
+            os.chdir(t)
+            execute(["recheck", str(d7 / "report.md")], t, "2026-12-08", files, quiet)
+        finally:
+            os.chdir(here)
+        c.eq("queries file inside the repo: relative in the hidden line, found by a recheck from another folder",
+             (str(ROOT) in line, f'"{q.relative_to(ROOT)}"' in line, seen), (False, True, [True, True]))
+        bare = t / "final.md"
+        bare.write_text("# Audit\n", encoding="utf-8")
+        try:
+            execute(["recheck", str(bare)], t, "2026-12-08", files, quiet)
+            msg = None
+        except SystemExit as e:
+            msg = str(e.code)
+        c.eq("recheck of a report without the run.py line: a message, no traceback",
+             msg, "not a task report: no run.py line (the final report cannot be re-checked; use a task report)")
     return c.done()
 
 
