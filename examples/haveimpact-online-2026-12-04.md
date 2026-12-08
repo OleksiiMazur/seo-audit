@@ -5,6 +5,8 @@ A young site is a weak showcase for findings, but a good check of two things: ev
 
 Task reports and raw output stay in `out/haveimpact.online/` (git-ignored). Cost: $0.195 for the AI-search sample; everything else is free.
 
+Reworked on 8 Dec 2026 under the verdict rules of `SKILL.md`: the two former findings became observations (no change shows at once, and the second is not a site problem). The data did not change. `check_findings.py` on the old version: 2 findings, 11 problems.
+
 ## Commands
 
 ```bash
@@ -26,28 +28,18 @@ python3 -I scripts/run.py gsc --site sc-domain:haveimpact.online
 | AI search (OpenAI, DE) | the model searched for all 5 queries; cited for the brand query; **not cited or read for any of the 4 service queries** (3 of them local) | `ai`, steps 2-3 |
 | Search Console | 4 clicks, 32 impressions in 28 days; 1 query+page row in 90 days, so no opportunities to report | `gsc`, steps 1-3 |
 
-## Same task twice
+Observations (no task; look again on the date given):
 
-Each task ran twice in a row with the same inputs, and the two reports were compared.
-
-| Task | What differed |
-|---|---|
-| `tech`, `gsc`, `ai` (without queries) | only the folder name: every section, row and number matched |
-| `speed` | the same sections and rows; the lab numbers changed: home page score 98 → 100, LCP 1.7 s → 0.9 s, a few minutes apart. This is why lab numbers only explain and never become a finding |
-| `ai` with queries | run once per sample, as it costs money. In three samples that day the verdict held (brand query cited, 4 service queries not), but the cited agencies changed from sample to sample |
+- **Not cited in AI search for the 4 service queries** (`ai`, steps 2-3, 4 Dec 2026): for queries such as "WordPress Website schneller machen lassen Neustadt an der Weinstraße" the model searched every time and cited 2-5 other sites, mostly web agencies; haveimpact.online was neither cited nor read. The brand query was cited, so the site is in the index but does not win the topic yet. One sample per run, and the cited agencies changed between samples. Look again from 5 Jan 2027 with the same `queries.txt`.
+- **Search Console page rows add up to more than the total** (`gsc`, step 1, 28 days to 1 Dec 2026): by page, impressions add up to 59; the property total is 32. Not a site problem: when one search shows two of the site's pages, Google counts it once for the property and once per page. Never add page rows to get reach.
 
 ## Findings
 
-### Not visible in AI search for service queries
-Seen: for 4 German queries such as "WordPress Website schneller machen lassen Neustadt an der Weinstraße", the model searched every time and cited 2-5 other sites, mostly web agencies; haveimpact.online was neither cited nor read (OpenAI Responses API with web search, gpt-6.1-terra, country DE, 4 Dec 2026).
-Why it matters: these are the queries the site exists for. The brand query works, so the site is in the index but does not win the topic yet.
-Reproduce: `python3 -I scripts/run.py ai https://haveimpact.online/ --queries queries.txt --name haveImpact --country DE`
-Owner to confirm: whether these are the right queries (Search Console has too few to tell).
+None. Every candidate is an observation, an owner question or dropped (below).
 
-### Search Console row sums exceed the total (not a site problem)
-Seen: by page, impressions add up to 59; the property total is 32 (28 days to 1 Dec 2026).
-Why it matters: a report that adds page rows overstates reach by almost 2x. When one search shows two of your pages, Google counts it once for the property and once per page. `gsc.py` prints this note next to the numbers.
-Reproduce: `python3 -I scripts/run.py gsc --site sc-domain:haveimpact.online`, step 1
+## Questions for the owner
+
+- **Are these the right service queries?** The AI-search sample used 4 queries chosen by the author; Search Console has 1 query+page row in 90 days, too few to tell which queries bring people. If the queries change, rerun `ai` with the new `queries.txt` before reading anything into the result.
 
 ## Candidates checked and dropped
 
@@ -60,6 +52,16 @@ Reproduce: `python3 -I scripts/run.py gsc --site sc-domain:haveimpact.online`, s
 - Pages of one template (`tech`, step 2): with 12 pages there is no repeated template to compare.
 - Whether the server or CDN answers AI bots differently: owner to confirm from logs. AI search other than OpenAI.
 - Index status per URL (`gsc.py inspect`).
+
+## Same task twice
+
+Each task ran twice in a row with the same inputs, and the two reports were compared.
+
+| Task | What differed |
+|---|---|
+| `tech`, `gsc`, `ai` (without queries) | only the folder name: every section, row and number matched |
+| `speed` | the same sections and rows; the lab numbers changed: home page score 98 → 100, LCP 1.7 s → 0.9 s, a few minutes apart. This is why lab numbers only explain and never become a finding |
+| `ai` with queries | run once per sample, as it costs money. In three samples that day the verdict held (brand query cited, 4 service queries not), but the cited agencies changed from sample to sample |
 
 ## What this run changed in the tool
 
