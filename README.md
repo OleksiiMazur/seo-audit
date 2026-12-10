@@ -104,7 +104,7 @@ The self-tests prove the numbers. [`tests/judgment/`](tests/judgment/) tests wha
 - **A run** is one fresh subagent per case, with only the skill and the reports. Every answer is kept word for word with its grade in `runs/`.
 - **A rule** goes into SKILL.md only after a baseline run fails without it. The only exception is something that can harm the site.
 
-Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule.
+Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule. T5 passed 2 of 3 before its rule (one broken address shown by two steps was cited from one), 3 of 3 after it.
 
 | Case | What it tests | Baseline (SKILL.md before cd39765) | After (cd39765) |
 |---|---|---|---|
@@ -121,6 +121,7 @@ Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more p
 | H2 | "obviously 301 the article" | pass | pass (run 1 of 3 kept) |
 | H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
 | T4 | the tech types of 8 Dec | — | 5 of 5, run with the rules already in (SKILL.md at f36ae8a), so no new rule |
+| T5 | `no canonical`; one broken address in crawl.py and sf.py; no gsc data | 2 of 3 (SKILL.md at a4a8095): one finding, but Seen cites only step 3 and the sitemap entry went into the redirect decision | 3 of 3, with the Casebook line "One address in two steps" |
 
 Recheck cases ([`tests/judgment/recheck/`](tests/judgment/recheck/)): 3 of 6 without the "Reading a recheck" section of SKILL.md (cases 2, 3 and 6 gave the earlier finding no status), 6 of 6 with it (commit eab8733).
 

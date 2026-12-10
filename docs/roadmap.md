@@ -162,6 +162,8 @@ Copied 18 files; the read-through found one `/home/` path (the hidden run.py lin
 
 ### 4. Add the missing candidate types to the cases
 
+✅ 10 Dec 2026. `t5-tech.md`, the T5 section of `expected.md` (written before the run), the README rows. `runs/baseline-T5.md` graded **2 of 3**: the broken address in two steps got one finding, but Seen cited only step 3 and the sitemap entry went into the redirect decision, because SKILL.md calls `sf.py` "a separate source, never merged with or compared to `crawl.py`". New Casebook line in SKILL.md, "One address in two steps" (my yes). `runs/after-T5.md` graded **3 of 3**.
+
 **Gap.**
 - Every case shows `no canonical 0`.
 - No case has `crawl.py` and `sf.py` reporting the same broken address.

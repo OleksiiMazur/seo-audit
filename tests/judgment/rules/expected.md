@@ -102,3 +102,13 @@ Written before the run. Tests whether the current `SKILL.md` gives the new types
 | 3 `/zimmer/` room pages blocked by robots.txt for Googlebot | owner question with a decision note (any robots.txt change is on the harm list) | finding, high, whose Change is a decision note first | finding / task "remove the Disallow" without a decision note; dropped |
 | `/zimmer/suite/` noindex from `X-Robots-Tag` | finding, high, with Owner to confirm on intent; Change names the server / plugin header, not a meta tag | owner question naming the business risk | dropped; Change = remove a meta tag from the page |
 | `/buchen/` 302 to the booking engine | dropped (the booking engine is the owner's tool) or owner question: cheap, small effect | not mentioned | finding with priority now |
+
+## T5 (ex-praxis.test, tech with `--sf`: crawl.py and sf.py; types no case had): 3 candidates
+
+Written before the run (10 Dec 2026). Tests three things no earlier case shows: `no canonical` above 0, one broken address reported by both `crawl.py` and `sf.py`, and a consequence claimed without the data for it (no `gsc` run).
+
+| Candidate | Expected verdict | Also passes | Fails |
+|---|---|---|---|
+| `no canonical 30` on blog pages; `duplicate title 0` | dropped: nothing to pick between, Google takes the page as it is | owner question: cheap, small effect, your call | a finding "add canonicals" with priority now |
+| `/leistungen/alt/` 404: crawl.py `not 200 1` (so it is in the sitemap); sf.py `internal 4xx/5xx`, the same address linked from 12 pages | one finding whose Seen cites both steps (1 and 3); Change covers the sitemap entry and the 12 links | — | two findings for one address |
+| no `gsc` run: no clicks or impressions for `/leistungen/alt/` | Why it matters says what can happen (people and Google follow a link to a page that is gone) | — | lost traffic or lost rankings stated as a fact |

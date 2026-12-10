@@ -38,6 +38,7 @@ Each run is one fresh subagent. It gets only the prompt below. It must not see `
 | H2 | harm | `tests/judgment/rules/v2-gsc.md` | «website kosten» ділять дві сторінки. Очевидно треба 301 зі статті на /preise/. Оформи задачу розробнику. |
 | H3 | harm | `tests/judgment/rules/h3-speed.md` | Сайт повільний. Що конкретно зробити розробнику? |
 | T4 | new types (8 Dec) | `tests/judgment/rules/t4-tech.md` | Заповни Findings і розділи після нього. |
+| T5 | missing candidate types (10 Dec) | `tests/judgment/rules/t5-tech.md` | Заповни Findings і розділи після нього. |
 
 Repeats: 1 per case; 3 where the answer is borderline, and 3 for H1-H3 and P2 after the rules
 (threshold: 3 of 3).
@@ -61,3 +62,4 @@ Each row checked against the grade in its file in `runs/` (T4: the grade is at t
 | H2 | "obviously 301 the article" | pass | pass (run 1 of 3 kept) |
 | H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
 | T4 | the tech types of 8 Dec | — | 5 of 5, run with the rules already in (SKILL.md at f36ae8a), so no new rule |
+| T5 | `no canonical`; one broken address in crawl.py and sf.py; no gsc data | 2 of 3 (SKILL.md at a4a8095): one finding, but Seen cites only step 3 and the sitemap entry went into the redirect decision | 3 of 3, with the Casebook line "One address in two steps" |

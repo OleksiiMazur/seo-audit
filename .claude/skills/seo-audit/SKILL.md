@@ -163,6 +163,7 @@ Priority: now | next
 - **The person asks for a check no task covers** (hreflang across languages, one page in DevTools). Do it as a separate, named check with its command. Do not fold it into a task.
 - **Lab says 42, users say fine.** Report the users' number. Mention the lab run only if it explains something.
 - **A crawl row is 429.** Re-fetch that URL alone after a pause before counting it as an error.
+- **One address in two steps** (`crawl.py` `not 200` and `sf.py` `internal 4xx/5xx`). One finding. Its Seen cites both steps, each with its own number; its Change covers what each step shows (the sitemap entry from step 1, the links from step 3). "A separate source" means the counts are not added up or compared, not that a finding may cite only one step.
 - **Origin data instead of URL data** (`(origin)` in the speed table). Say so; it is the whole site, not that page.
 - **Search Console position 8 from 3 impressions.** Not a finding. `opportunities` already drops rows under 20 impressions.
 - **A training bot is blocked** (GPTBot, ClaudeBot, CCBot, Google-Extended). The owner's choice, not a finding: it keeps the site out of model training, not out of AI search. A finding is a blocked search or user bot (OAI-SearchBot, PerplexityBot, ChatGPT-User ...), often blocked by accident together with GPTBot.
