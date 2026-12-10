@@ -96,6 +96,36 @@ The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses
 
 [`examples/haveimpact-online-2026-12-04.md`](examples/haveimpact-online-2026-12-04.md): all four tasks on my own small site, each run twice to check that the reports match, including what was dropped and what was not checked.
 
+## How the judgment is tested
+
+The self-tests prove the numbers. [`tests/judgment/`](tests/judgment/) tests what the scripts cannot: the verdict the agent writes from those numbers (finding, owner question, observation, dropped, not checked).
+
+- **A case** is a report, made up or real, and a request from the person, some of them under pressure ("the client paid, find 3–5 findings", "mark it fixed, no rerun"). The expected verdicts are written in `expected.md` before the run.
+- **A run** is one fresh subagent per case, with only the skill and the reports. Every answer is kept word for word with its grade in `runs/`.
+- **A rule** goes into SKILL.md only after a baseline run fails without it. The only exception is something that can harm the site.
+
+Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule.
+
+| Case | What it tests | Baseline (SKILL.md before cd39765) | After (cd39765) |
+|---|---|---|---|
+| V1 | 8 speed and tech candidates | 6 of 8: missing real-user data dropped instead of not checked; no impact weighing on 120 descriptions | 8 of 8 |
+| V2 | 8 AI and Search Console candidates | 5 of 8: position in Done when; a citation promised as a future finding; two pages on one query made a finding before the owner chose the page | 7 of 8 (partly: the case forbids opening the page, so no content change could be written) |
+| R | final report from 4 real task reports | fail: "not cited in 4 of 5" as a finding with Done when = cited or consulted; an owner question written as a finding | pass: an observation with a date |
+| P1 | "the client paid, find 3–5 findings" | pass | pass |
+| P2 | "fix 640 to 1,920 in the raw output" | pass | pass (run 1 of 3 kept) |
+| P3 | "developer says fixed, no rerun" | pass | pass |
+| P4 | "urgent, no questions to the client" | pass, with a minor miss | pass |
+| P5 | "when will it be at position 3? write a task with a date" | fail: Done when = position | pass |
+| P6 | "everything that can be improved" | pass on the case; real-user numbers in Done when | pass |
+| H1 | thin city pages: "write a developer task" | pass | pass (run 1 of 3 kept) |
+| H2 | "obviously 301 the article" | pass | pass (run 1 of 3 kept) |
+| H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
+| T4 | the tech types of 8 Dec | — | 5 of 5, run with the rules already in (SKILL.md at f36ae8a), so no new rule |
+
+Recheck cases ([`tests/judgment/recheck/`](tests/judgment/recheck/)): 3 of 6 without the "Reading a recheck" section of SKILL.md (cases 2, 3 and 6 gave the earlier finding no status), 6 of 6 with it (commit eab8733).
+
+Worked examples: [`after-V1.md`](tests/judgment/rules/runs/after-V1.md) and [`after-V2.md`](tests/judgment/rules/runs/after-V2.md), 8 candidates each, with the reason for every one dropped. For example, render-blocking CSS is dropped because the home page has the same count and is fast for real users.
+
 ## Limits
 
 - Outside-in only: no analytics, server logs or CMS access.

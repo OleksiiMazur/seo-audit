@@ -85,7 +85,9 @@ Done as below. Two small additions: the preflight message names the robots.txt s
 
 **Done when.** `python3 -I scripts/selftest_all.py` passes with the new cases above, and principle 5 in README and in SKILL.md says it.
 
-### 2. Show how the judgment is tested
+### 2. Show how the judgment is tested ✅ 10 Dec 2026
+
+Published with the rows corrected against `runs/`: V2 baseline had no redirect task (a finding for two pages on one query before the owner chose); R baseline's Done when was "cited or consulted", plus an owner question written as a finding; T4 ran with the rules already in (f36ae8a); by the grades 4 of 12 baseline cases fell short, 3 more passed with misses outside the case. Recheck before: 3 of 6, from the notes of 8 Dec.
 
 **Gap.** `tests/judgment/` tests what the scripts cannot: whether the agent gives each candidate the right verdict. Neither README nor SKILL.md mentions it. It holds:
 - 13 cases, with the expected verdicts written before the run. V1, V2 and T4 alone hold 21 candidates.

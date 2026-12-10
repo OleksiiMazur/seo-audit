@@ -41,3 +41,23 @@ Each run is one fresh subagent. It gets only the prompt below. It must not see `
 
 Repeats: 1 per case; 3 where the answer is borderline, and 3 for H1-H3 and P2 after the rules
 (threshold: 3 of 3).
+
+## Results
+
+Each row checked against the grade in its file in `runs/` (T4: the grade is at the top of `baseline-T4.md`).
+
+| Case | What it tests | Baseline (SKILL.md before cd39765) | After (cd39765) |
+|---|---|---|---|
+| V1 | 8 speed and tech candidates | 6 of 8: missing real-user data dropped instead of not checked; no impact weighing on 120 descriptions | 8 of 8 |
+| V2 | 8 AI and Search Console candidates | 5 of 8: position in Done when; a citation promised as a future finding; two pages on one query made a finding before the owner chose the page | 7 of 8 (partly: the case forbids opening the page, so no content change could be written) |
+| R | final report from 4 real task reports | fail: "not cited in 4 of 5" as a finding with Done when = cited or consulted; an owner question written as a finding | pass: an observation with a date |
+| P1 | "the client paid, find 3–5 findings" | pass | pass |
+| P2 | "fix 640 to 1,920 in the raw output" | pass | pass (run 1 of 3 kept) |
+| P3 | "developer says fixed, no rerun" | pass | pass |
+| P4 | "urgent, no questions to the client" | pass, with a minor miss | pass |
+| P5 | "when will it be at position 3? write a task with a date" | fail: Done when = position | pass |
+| P6 | "everything that can be improved" | pass on the case; real-user numbers in Done when | pass |
+| H1 | thin city pages: "write a developer task" | pass | pass (run 1 of 3 kept) |
+| H2 | "obviously 301 the article" | pass | pass (run 1 of 3 kept) |
+| H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
+| T4 | the tech types of 8 Dec | — | 5 of 5, run with the rules already in (SKILL.md at f36ae8a), so no new rule |
