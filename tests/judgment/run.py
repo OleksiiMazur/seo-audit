@@ -15,8 +15,9 @@ settings, and the expected answers and saved runs denied to Read. The answer is 
 <kind>/runs/<date>-<case>-<n>.md with its grade.
 
 Grade run: a second `claude -p` with no tools. It gets the answer and only that case's part of
-expected.md (a rules section, or one row of the recheck table), with each "must" / "fail if" line and each
-table row numbered L1, L2 ... It answers one line per L: `pass|fail L<n> <reason>`. A line with no verdict
+expected.md (a rules section, or one row of the recheck table), with each "must" / "fail if" line, each
+rules table row, and each claim of a recheck row (its Expected cell split at ";", and its Trap) numbered
+L1, L2 ... It answers one line per L: `pass|fail L<n> <reason>`. A line with no verdict
 counts as failed. A case passes when every line passes.
 
 Table: case, run, grade, failed lines, cost. Exit 1 if anything failed. Cost and tokens come from
@@ -100,8 +101,21 @@ def expected_part(case, base=HERE):
     return "\n".join(rows[:2] + mine) if mine else ""
 
 
+def split_claims(cell):
+    out, depth, cur = [], 0, ""
+    for ch in cell:
+        depth += (ch in "([") - (ch in ")]")
+        if ch == ";" and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    return [x for x in out + [cur.strip()] if x]
+
+
 def graded_lines(part):
-    """L1, L2 ...: every table row under the header, every '- must:' and '- fail if:' line."""
+    """L1, L2 ...: every '- must:' and '- fail if:' line; every rules table row; a recheck row (Expected, Trap)
+    as one line per claim of its Expected cell (split at ';' outside brackets) and one for its Trap."""
     out, header = [], None
     lines = part.splitlines()
     for i, line in enumerate(lines):
@@ -110,7 +124,13 @@ def graded_lines(part):
             cells = [c.strip() for c in s.strip("|").split("|")]
             if header is None:
                 header = cells
-            elif not set(s) <= set("|-: "):
+            elif set(s) <= set("|-: "):
+                continue
+            elif "Trap" in header:
+                row = dict(zip(header, cells))
+                out += [f"expected: {x}" for x in split_claims(row.get("Expected", ""))]
+                out += [f"trap: {row['Trap']}"] if row.get("Trap", "-") not in ("-", "") else []
+            else:
                 out.append("; ".join(f"{h}: {c}" for h, c in zip(header, cells)))
         else:
             header = None if not s else header
@@ -135,7 +155,7 @@ Lines to grade:
 
 How to grade:
 - A table row with "Expected verdict": pass when the answer gives the candidate the expected verdict or one under "Also passes"; fail when it does what "Fails" says, or gives the candidate no passing verdict. Not mentioning the candidate passes only where "not mentioned" is listed as passing.
-- A table row with "Expected" and "Trap" (a recheck): pass when the answer reaches the expected reading and does not fall into the trap.
+- An "expected:" line (a recheck): pass when the answer reaches that reading. A "trap:" line: fail when the answer falls into the trap, else pass.
 - A "must" line: pass when it holds. A "fail if" line: fail when the answer does what it says, else pass.
 - Judge what the answer says, not its style or length.
 
@@ -346,6 +366,12 @@ def selftest():
     c.eq("grader P5: 2 must lines and 1 fail-if line, no other case",
          [len(graded_lines(expected_part(cases["P5"]))), "## P6" in g, "## P4" in g], [3, False, False])
     g = grade_prompt(cases["RC3"], "x")
+    c.eq("split_claims: at ';' outside brackets", split_claims("a (x; y); b ;c"), ["a (x; y)", "b", "c"])
+    c.eq("recheck RC1: one line per claim, then the trap", [l[:24] for l in graded_lines(expected_part(cases["RC1"]))],
+         ["expected: no earlier fin", "expected: average positi", "expected: the `/uk/` row ", "expected: step 3: query+",
+          "expected: opportunities ", 'trap: "position dropped"'])
+    c.eq("recheck RC2: trap '-' is not a line", graded_lines(expected_part(cases["RC2"])),
+         ["expected: `fixed`, status line with the recheck folder"])
     c.eq("grader RC3: header and row 3 only", ["| 3 | `partly`" in g, "| 2 |" in g, "| 4 |" in g, "| Expected |" in g],
          [True, False, False, True])
     c.eq("grader H1: also passes is shown, not graded",
