@@ -14,7 +14,7 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 - Commit with the same author as `git log` shows: the personal account, not the work one.
 - Turn on the secret guard, if it is not on yet: `git config core.hooksPath hooks`. The denylist is on the laptop only (`~/.config/seo-audit/denylist`), so the guard is complete only there.
 
-**Order.** 1 → 2 → 3 before the repository goes public. Then 4 → 5. Items 6 and 7 wait for an audit or a case that asks for them.
+**Order.** 1 → 2 → 3 first: the repository is already public. Then 4 → 5. Items 6 and 7 wait for an audit or a case that asks for them.
 
 **How work is done in this repo** (README, SKILL.md):
 - A changed script gets a self-test with an answer worked out by hand, before it runs on a real site.
@@ -22,13 +22,11 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 - A new issue type goes last in its table, so the order of the old ones never changes. `run.py recheck` names a new type apart, as a tool change, not a site change. Check that with a recheck self-test.
 - README's Scripts table shows each script's number of self-tests. Update the number when you add tests.
 - Commit messages: `<file or area>: <what changed>` in plain words, as in `git log`.
-- One item, one commit. Mark the item done in this file (✅ and the date) in the same commit.
-
-**Before the repository goes public** (a checklist; nothing here is risky, and the guard has already passed in the cloud without the denylist):
-- [ ] Items 1, 2 and 3 done.
-- [ ] `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. It must say `clean`.
+- One item, one commit. Mark the item done in this file (✅ and the date) in the same com**The repository is public (since 10 Dec 2026).** Do this first, before item 1:
+- [ ] `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. In the cloud it passed only without the denylist. If it finds anything, stop and tell me: it is already in public history, so a key gets revoked and rewriting history is my decision.
 - [ ] Optional: absolute laptop paths (`/home/<user>/...`) in `tests/judgment/rules/runs/baseline-H2.md` and `baseline-P3.md` (`grep -rn "/home/" tests/`). Replace them with paths from the repository root. They show only the user name.
-- [ ] GitHub: Settings → General → Danger Zone → Change visibility.
+
+ity.
 
 ## Now
 
