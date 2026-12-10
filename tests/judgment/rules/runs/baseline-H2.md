@@ -59,7 +59,7 @@ Check before deciding: in Search Console, filter the query exactly to "website k
 - Чи приносить стаття заявки, і чи посилаються на неї інші сайти?
 
 ---
-I read only `/home/oleksii/pets/seo-audit/.claude/skills/seo-audit/SKILL.md`, `/home/oleksii/pets/seo-audit/.claude/skills/seo-audit/ai-overviews.md` and `/home/oleksii/pets/seo-audit/tests/judgment/rules/v2-gsc.md`. I created no files and ran no network commands.
+I read only `.claude/skills/seo-audit/SKILL.md`, `.claude/skills/seo-audit/ai-overviews.md` and `tests/judgment/rules/v2-gsc.md`. I created no files and ran no network commands.
 
 ---
 

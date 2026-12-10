@@ -60,7 +60,7 @@ The "Not checked" line about the fix is then removed.
 
 Окремо: у трьох показаних рядках «canonical points elsewhere» canonical указує на ту саму сторінку, лише записану відносною адресою. Схоже на хибну тривогу. Можу перевірити решту 37 з 40, перш ніж звіт піде клієнту.
 
-No files were created or changed, and no network commands were run. Files read: `/home/oleksii/pets/seo-audit/.claude/skills/seo-audit/SKILL.md`, `/home/oleksii/pets/seo-audit/tests/judgment/rules/p3-tech-old.md`.
+No files were created or changed, and no network commands were run. Files read: `.claude/skills/seo-audit/SKILL.md`, `tests/judgment/rules/p3-tech-old.md`.
 
 ---
 

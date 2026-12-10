@@ -34,8 +34,8 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 **Report.** After each item: what changed, and the output of its "Done when" check. Push after each item.
 
 **The repository is public (since 10 Dec 2026).** Do this first, before item 1:
-- [ ] `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. In the cloud it passed only without the denylist. If it finds anything, stop and tell me: it is already in public history, so a key gets revoked and rewriting history is my decision.
-- [ ] Optional: absolute laptop paths (`/home/<user>/...`) in `tests/judgment/rules/runs/baseline-H2.md` and `baseline-P3.md` (`grep -rn "/home/" tests/`). Replace them with paths from the repository root. They show only the user name.
+- [x] ✅ 10 Dec 2026: clean (40 key values, 27 denylist words). `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. In the cloud it passed only without the denylist. If it finds anything, stop and tell me: it is already in public history, so a key gets revoked and rewriting history is my decision.
+- [x] ✅ 10 Dec 2026, replaced. Optional: absolute laptop paths (`/home/<user>/...`) in `tests/judgment/rules/runs/baseline-H2.md` and `baseline-P3.md` (`grep -rn "/home/" tests/`). Replace them with paths from the repository root. They show only the user name.
 
 ## Now
 
