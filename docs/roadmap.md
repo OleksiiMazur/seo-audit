@@ -218,7 +218,7 @@ Copied 18 files; the read-through found one `/home/` path (the hidden run.py lin
 
 ### 8. A failed line is graded twice
 
-✅ 10 Dec 2026. `run.py`: a line that fails the first grading is graded once more, the same prompt in a fresh grader run. Fail again: fail. Pass the second time: split, with both reasons. A line that passed is not graded again. Self-test 65 of 65 (8 new checks, worked by hand: pass stays, fail twice, fail then pass, the second grading errors, the table and the saved file say "split", exit 1). `--grade-only` on `recheck/runs/2026-12-10-RC1-1.md`, $0.08: **split** on L4 (first: no Summary line for step 3; second: pass), and L5 passed this time.
+✅ 10 Dec 2026. `run.py`: a line that fails the first grading is graded once more, the same prompt in a fresh grader run. Fail again: fail. Pass the second time: split, with both reasons. A line that passed is not graded again. Self-test 65 of 65 (8 new checks, worked by hand: pass stays, fail twice, fail then pass, the second grading errors, the table and the saved file say "split", exit 1). `--grade-only` on `recheck/runs/2026-12-10-RC1-1.md`, $0.08: **split** on L4 (first: no Summary line for step 3; second: pass), and L5 passed this time. RC1 answered again with SKILL.md unchanged (`recheck/runs/2026-12-10-RC1-2.md`, $0.22): **pass** on all 6 lines, step 3 rows 1 -> 7 named. So RC1 is borderline, like V1, and the planned SKILL.md sentence (a changed step with no finding gets a Summary line) was not added: a new rule needs a failing baseline first.
 
 **Gap.** Seen in item 5: two gradings of the same RC1 answer disagreed on one line (pass, then fail). One grading made a borderline line look like a real failure.
 
