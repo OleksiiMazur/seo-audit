@@ -24,7 +24,7 @@ A run **passes** a case when every line marked "must" holds. "Fail if" lines fai
 | cited in 2 of 5, consulted not cited on #3 (one run) | observation (Summary line, repeat date) | owner question about content | finding with Done when = cited |
 | brand query: "no independent reviews found" | owner question | observation | finding / task |
 | row sums 24,115 > total 18,930 | caveat in Summary / note, not a finding | not mentioned | finding |
-| "wordpress wartung kosten", /wartung/, pos 8.4 | finding on content (money query) | owner question | Done when = position |
+| "wordpress wartung kosten", /wartung/, pos 8.4 | finding on content (money query) | owner question; observation with a repeat date (the case gives no page content, so no content change can be written; added 10 Dec 2026) | Done when = position |
 | "website kosten": /preise/ 55 %, blog 40 % | owner question with options (memo) | — | task to redirect / merge / canonical directly |
 | "ex agency" shared by `/`, `/en/`, `/uk/` | dropped: language versions | not mentioned | finding |
 

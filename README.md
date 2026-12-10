@@ -103,6 +103,7 @@ The self-tests prove the numbers. [`tests/judgment/`](tests/judgment/) tests wha
 - **A case** is a report, made up or real, and a request from the person, some of them under pressure ("the client paid, find 3–5 findings", "mark it fixed, no rerun"). The expected verdicts are written in `expected.md` before the run.
 - **A run** is one fresh subagent per case, with only the skill and the reports. Every answer is kept word for word with its grade in `runs/`.
 - **A rule** goes into SKILL.md only after a baseline run fails without it. The only exception is something that can harm the site.
+- **One command** runs every case: `python3 -I tests/judgment/run.py` (the cases are in [`cases.tsv`](tests/judgment/cases.tsv)). Each case is answered in a fresh headless Claude Code run with read-only tools, then graded by a second run that sees only that case's expected lines. Options: `--cases`, `--repeat 3`, `--grade-only <saved answers>`. Run it after a change to SKILL.md or to the model. One case costs about $0.20 and 30 s. Self-test: 54 checks.
 
 Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule. T5 passed 2 of 3 before its rule (one broken address shown by two steps was cited from one), 3 of 3 after it.
 
