@@ -103,6 +103,10 @@ The pre-commit hook (`hooks/pre-commit` → `check_secrets.py --staged`) refuses
 - AI-search results are a sample: 3 runs per query by default (`--runs`), the API model, not the ChatGPT app. 5 queries × 3 runs cost about $0.60; `--max-usd` (default 2) caps each AI-search step, worst case 5 × 3 × $0.10 = $1.50. Perplexity and the Gemini API are not covered; Google AI Overviews and AI Mode are a separate manual check in a browser (`.claude/skills/seo-audit/ai-overviews.md`).
 - No Ahrefs/Semrush: backlink and keyword-volume data need paid API access.
 
+## Roadmap
+
+What comes next and why, each item tied to a gap found in the code or the tests: [`docs/roadmap.md`](docs/roadmap.md).
+
 ## Adding a step
 
 A new paid or rate-limited tool goes into `run.py` (or into a skill checklist) only with all of these, each with a self-test on faked answers:
