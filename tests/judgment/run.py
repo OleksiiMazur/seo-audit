@@ -18,9 +18,12 @@ Grade run: a second `claude -p` with no tools. It gets the answer and only that 
 expected.md (a rules section, or one row of the recheck table), with each "must" / "fail if" line, each
 rules table row, and each claim of a recheck row (its Expected cell split at ";", and its Trap) numbered
 L1, L2 ... It answers one line per L: `pass|fail L<n> <reason>`. A line with no verdict
-counts as failed. A case passes when every line passes.
+counts as failed. A line that fails is graded once more: the same prompt in a fresh grader run. Fail
+again: fail. Pass the second time: split, the two gradings disagree (both reasons are kept). A line that
+passed the first time is not graded again. A case passes when every line passes; it is split when no
+line fails but one is split.
 
-Table: case, run, grade, failed lines, cost. Exit 1 if anything failed. Cost and tokens come from
+Table: case, run, grade, failed lines, cost. Exit 1 if any case did not pass. Cost and tokens come from
 `--output-format json`, per run and in total.
 
 When to run: after a change to SKILL.md or to the model, not on every commit.
@@ -215,13 +218,41 @@ def call_claude(prompt, args):
     return j.get("result") or "", float(j.get("total_cost_usd") or 0), tin, u.get("output_tokens") or 0, err
 
 
+def second_look(first, second):
+    """A line that failed the first grading: fail if the second fails it too, split if the second passes it.
+    A line that passed the first grading stays pass: only failed lines are graded twice."""
+    again = {i: (v, why) for i, v, why in second}
+    out = []
+    for i, v, why in first:
+        if v != "fail":
+            out.append((i, v, why))
+            continue
+        v2, why2 = again.get(i, ("fail", "no verdict from the grader"))
+        out.append((i, "fail", f"{why} / second grading: {why2}") if v2 == "fail"
+                   else (i, "split", f"first grading fail: {why}; second pass: {why2}"))
+    return out
+
+
+def verdict_of(verdicts):
+    vs = {v for _, v, _ in verdicts}
+    return "fail" if "fail" in vs else "split" if "split" in vs else "pass"
+
+
 def grade(case, answer, claude):
     lines = graded_lines(expected_part(case))
-    text, cost, tin, tout, err = claude(grade_prompt(case, answer), GRADE_ARGS)
-    verdicts = parse_grade(text, len(lines)) if not err else [(i, "fail", "grader error: " + err)
-                                                              for i in range(1, len(lines) + 1)]
     if not lines:
-        verdicts = [(0, "fail", "no expected lines for this case")]
+        return [(0, "fail", "no expected lines for this case")], "", 0.0, 0, 0
+    prompt = grade_prompt(case, answer)
+    text, cost, tin, tout, err = claude(prompt, GRADE_ARGS)
+    if err:
+        return [(i, "fail", "grader error: " + err) for i in range(1, len(lines) + 1)], text, cost, tin, tout
+    verdicts = parse_grade(text, len(lines))
+    if any(v == "fail" for _, v, _ in verdicts):
+        text2, cost2, tin2, tout2, err2 = claude(prompt, GRADE_ARGS)
+        second = parse_grade(text2, len(lines)) if not err2 else [(i, "fail", "grader error: " + err2)
+                                                                  for i in range(1, len(lines) + 1)]
+        verdicts = second_look(verdicts, second)
+        cost, tin, tout = cost + cost2, tin + tin2, tout + tout2
     return verdicts, text, cost, tin, tout
 
 
@@ -242,10 +273,9 @@ def save(case, n, day, answer, verdicts, cost, tin, tout, base=HERE):
     runs = base / case["kind"] / "runs"
     runs.mkdir(exist_ok=True)
     p = runs / f"{day}-{case['id']}-{n}.md"
-    ok = all(v == "pass" for _, v, _ in verdicts)
     body = [f"# {case['id']}, run {n} ({day}, SKILL.md at {skill_commit()}, tests/judgment/run.py)", "",
             "## Answer, word for word", "", answer, "",
-            f"## Grade (grader run): {'pass' if ok else 'fail'}", ""]
+            f"## Grade (grader run): {verdict_of(verdicts)}", ""]
     body += [f"- {v} L{i}: {why}" for i, v, why in verdicts]
     body += ["", f"Cost: ${cost:.2f}, tokens in {tin}, out {tout} (answer and grade runs)", ""]
     p.write_text("\n".join(body))
@@ -255,12 +285,15 @@ def save(case, n, day, answer, verdicts, cost, tin, tout, base=HERE):
 def table(rows):
     out = [f"{'case':<6}{'run':<28}{'grade':<7}{'cost':>8}  failed lines"]
     for r in rows:
-        failed = "; ".join(f"L{i} {why}" for i, v, why in r["verdicts"] if v != "pass")
-        out.append(f"{r['case']:<6}{r['run']:<28}{'pass' if r['ok'] else 'FAIL':<7}{'$%.2f' % r['cost']:>8}  {failed}")
+        failed = "; ".join(f"L{i}{' split' if v == 'split' else ''} {why}" for i, v, why in r["verdicts"] if v != "pass")
+        g = {"pass": "pass", "fail": "FAIL", "split": "split"}[verdict_of(r["verdicts"])]
+        out.append(f"{r['case']:<6}{r['run']:<28}{g:<7}{'$%.2f' % r['cost']:>8}  {failed}")
     total = sum(r["cost"] for r in rows)
     tin, tout = sum(r["tin"] for r in rows), sum(r["tout"] for r in rows)
     bad = sum(not r["ok"] for r in rows)
-    out.append(f"\n{len(rows) - bad} of {len(rows)} passed. Total cost ${total:.2f}, tokens in {tin}, out {tout}.")
+    split = sum(verdict_of(r["verdicts"]) == "split" for r in rows)
+    split = f", {split} split (the two gradings disagree)" if split else ""
+    out.append(f"\n{len(rows) - bad} of {len(rows)} passed{split}. Total cost ${total:.2f}, tokens in {tin}, out {tout}.")
     return "\n".join(out)
 
 
@@ -394,15 +427,29 @@ def selftest():
                             ("baseline-V2.md", "after-H1-1.md", "2026-12-10-RC3-2.md", "2026-12-10-T5-1.md", "notes.md")],
          ["V2", "H1", "RC3", "T5", None])
 
-    # fake claude: runs, grades, saves, exit codes
-    def fake(fails):
+    # a failed line is graded twice: worked by hand
+    c.eq("second_look: pass stays (not re-graded), fail twice = fail, fail then pass = split",
+         second_look([(1, "pass", "a"), (2, "fail", "b"), (3, "fail", "c")],
+                     [(1, "fail", "x"), (2, "pass", "y"), (3, "fail", "z")]),
+         [(1, "pass", "a"), (2, "split", "first grading fail: b; second pass: y"), (3, "fail", "c / second grading: z")])
+    c.eq("verdict_of: pass, split, fail wins",
+         [verdict_of([(1, "pass", "")]), verdict_of([(1, "pass", ""), (2, "split", "")]),
+          verdict_of([(1, "split", ""), (2, "fail", "")])], ["pass", "split", "fail"])
+
+    # fake claude: runs, grades, saves, exit codes. fails: lines the first grading fails; second: lines the
+    # second grading of the same prompt fails (None = same as the first), or "error"
+    def fake(fails, second=None):
         seen = []
 
         def claude(prompt, args):
             seen.append((prompt, args))
             if "--tools" in args and args[args.index("--tools") + 1] == "":
+                k = sum(p == prompt for p, _ in seen)
+                now = fails if k == 1 or second is None else second
+                if now == "error":
+                    return "", 0.05, 1000, 50, "claude reported an error"
                 n = len(re.findall(r"^L\d+:", prompt, re.M))
-                return "\n".join(f"{'fail' if i in fails else 'pass'} L{i} because" for i in range(1, n + 1)), 0.05, 1000, 50, ""
+                return "\n".join(f"{'fail' if i in now else 'pass'} L{i} because" for i in range(1, n + 1)), 0.05, 1000, 50, ""
             return "## Findings\nNone.", 0.20, 20000, 800, ""
         return claude, seen
 
@@ -437,15 +484,36 @@ def selftest():
         c.eq("a fail line fails the case, named in the table", [rows[0]["ok"], "L2 because" in table(rows)], [False, True])
         saved = (base / "rules/runs/2026-12-10-P5-3.md").read_text()
         c.eq("saved file: grade fail, failed line listed", ["## Grade (grader run): fail" in saved,
-                                                            "- fail L2: because" in saved], [True, True])
+                                                            "- fail L2: because / second grading: because" in saved],
+             [True, True])
+        c.eq("a failed line: second grading of the same prompt, its cost added", [round(rows[0]["cost"], 2), rows[0]["tout"]],
+             [0.30, 900])
+        claude, seen = fake({2}, set())
+        rows = run_cases(["P5"], 1, claude, "2026-12-10", base, log=lambda *a: None)
+        t = table(rows)
+        c.eq("fail then pass: split, the case does not pass, the table says so",
+             [rows[0]["ok"], verdict_of(rows[0]["verdicts"]), "split  " in t, "L2 split first grading fail" in t,
+              "0 of 1 passed, 1 split (the two gradings disagree). Total cost $0.30" in t],
+             [False, "split", True, True, True])
+        saved = (base / "rules/runs/2026-12-10-P5-4.md").read_text()
+        c.eq("saved file: grade split, both reasons", ["## Grade (grader run): split" in saved,
+                                                       "- split L2: first grading fail: because; second pass: because"
+                                                       in saved], [True, True])
+        c.eq("grader runs: 2 for the failed case, both the same prompt",
+             [sum(a[a.index("--tools") + 1] == "" for _, a in seen), seen[1][0] == seen[2][0]], [2, True])
+        claude, _ = fake({2}, "error")
+        rows = run_cases(["P5"], 1, claude, "2026-12-10", base, log=lambda *a: None)
+        c.eq("second grading errors: the line stays fail, the error named",
+             [verdict_of(rows[0]["verdicts"]), rows[0]["verdicts"][1][2]],
+             ["fail", "because / second grading: grader error: claude reported an error"])
         claude, seen = fake({1})
         f = base / "baseline-V2.md"
         f.write_text("# Baseline V2, run 1\n\nthe answer\n\n## Grade\n\nfail: position in Done when")
         rows = grade_only([str(f)], claude, base)
-        c.eq("grade-only: one grader run, no answer run, no human grade in it",
-             [len(seen), "position in Done when" in seen[0][0], "<<<ANSWER\nthe answer\nANSWER>>>" in seen[0][0]],
-             [1, False, True])
-        c.eq("grade-only: L1 fail -> case fails", rows[0]["ok"], False)
+        c.eq("grade-only: no answer run, two gradings for a failed line, no human grade in them",
+             [len(seen), "position in Done when" in seen[0][0], "<<<ANSWER\nthe answer\nANSWER>>>" in seen[0][0],
+              seen[0][0] == seen[1][0]], [2, False, True, True])
+        c.eq("grade-only: L1 fail twice -> case fails", rows[0]["ok"], False)
 
     # exit codes through main, with the fake in place of the real command
     global call_claude
@@ -453,6 +521,8 @@ def selftest():
     try:
         call_claude, _ = fake({1})
         c.eq("main: a fail line -> exit 1", main(["--grade-only", str(HERE / "rules/runs/after-P5.md")]), 1)
+        call_claude, _ = fake({1}, set())
+        c.eq("main: a split line -> exit 1", main(["--grade-only", str(HERE / "rules/runs/after-P5.md")]), 1)
         call_claude, _ = fake(set())
         c.eq("main: all pass -> exit 0", main(["--grade-only", str(HERE / "rules/runs/after-P5.md")]), 0)
         c.eq("main: unknown case -> exit 2", main(["--cases", "X9"]), 2)

@@ -216,6 +216,16 @@ Copied 18 files; the read-through found one `/home/` path (the hidden run.py lin
 - `python3 -I tests/judgment/run.py --selftest` passes.
 - `run.py --grade-only` on the saved answers in `runs/` gives the grades people gave: the baseline answers of V2, R and P5 fail, and every `after-*` answer passes.
 
+### 8. A failed line is graded twice
+
+✅ 10 Dec 2026. `run.py`: a line that fails the first grading is graded once more, the same prompt in a fresh grader run. Fail again: fail. Pass the second time: split, with both reasons. A line that passed is not graded again. Self-test 65 of 65 (8 new checks, worked by hand: pass stays, fail twice, fail then pass, the second grading errors, the table and the saved file say "split", exit 1). `--grade-only` on `recheck/runs/2026-12-10-RC1-1.md`, $0.08: **split** on L4 (first: no Summary line for step 3; second: pass), and L5 passed this time.
+
+**Gap.** Seen in item 5: two gradings of the same RC1 answer disagreed on one line (pass, then fail). One grading made a borderline line look like a real failure.
+
+**How.** Only failed lines get the second grading, so a run that passes costs nothing more; a failed line costs about $0.05 more. A split is not a pass (exit 1), but it says "read this line yourself" instead of "the skill failed".
+
+**Done when.** The self-test passes, and a saved answer with a borderline line shows split.
+
 ## Later, when a case or an audit asks for it
 
 ### 6. Canonical targets, then more from Screaming Frog, one question per column
