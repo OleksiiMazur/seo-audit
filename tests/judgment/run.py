@@ -368,7 +368,7 @@ def selftest():
     g = grade_prompt(cases["RC3"], "x")
     c.eq("split_claims: at ';' outside brackets", split_claims("a (x; y); b ;c"), ["a (x; y)", "b", "c"])
     c.eq("recheck RC1: one line per claim, then the trap", [l[:24] for l in graded_lines(expected_part(cases["RC1"]))],
-         ["expected: no earlier fin", "expected: average positi", "expected: the `/uk/` row ", "expected: step 3: query+",
+         ["expected: no earlier fin", "expected: average positi", "expected: the `/uk/` row", "expected: step 3: query+",
           "expected: opportunities ", 'trap: "position dropped"'])
     c.eq("recheck RC2: trap '-' is not a line", graded_lines(expected_part(cases["RC2"])),
          ["expected: `fixed`, status line with the recheck folder"])
