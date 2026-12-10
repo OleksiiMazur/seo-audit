@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """One page, read from its HTML: what delays rendering, SEO tags, headings, words, structured data.
 
-  page.py <url-or-file.html> [--links]
+  page.py <url-or-file.html> [--links] [--owner-permission]
   page.py --selftest
 
 Output is JSON. Everything here is what the HTML says; it does not measure speed
 (use psi.py for that). Script modes: BLOCKING = classic <script src> in <head>,
 the browser stops parsing until it is downloaded and run.
+
+For a URL, robots.txt comes first: when it disallows the path for our own User-Agent (`seo-audit`,
+else `*`), the page is not fetched and the output is one line,
+`not fetched: robots.txt disallows seo-audit <url>`, exit 0. --owner-permission: fetch anyway.
 """
 import json
 import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import FIXTURES, Checks, load  # noqa: E402
+from common import FIXTURES, Checks, Fetcher, load  # noqa: E402
 
 SKIP_TEXT = {"script", "style", "noscript", "template", "svg", "title"}
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -175,6 +180,28 @@ def analyse(html):
     }
 
 
+def main(a, fetcher=None):
+    src = a[0]
+    if src.startswith(("http://", "https://")):
+        from ai_access import own_access, path_of
+        fetcher = fetcher or Fetcher(delay=1.0)  # robots.txt, then the page: 1 s apart
+        if "--owner-permission" not in a:
+            u = urlsplit(src)
+            st, _, text = fetcher.get(f"{u.scheme}://{u.netloc}/robots.txt")
+            if not own_access(st, text)(path_of(src)):
+                print(f"not fetched: robots.txt disallows seo-audit {src}")
+                return 0
+    res = analyse(load(src, fetcher))
+    links = res.pop("_links")
+    res.pop("_nospace_share")
+    if "--links" in a:
+        res["links"] = [f'{x["href"]} | {x["text"]}' + (f' | rel={x["rel"]}' if x["rel"] else "") for x in links]
+    else:
+        res["links_total"] = len(links)
+    print(json.dumps(res, indent=1, ensure_ascii=False))
+    return 0
+
+
 def selftest():
     c = Checks()
     r = analyse((FIXTURES / "page.html").read_text())
@@ -202,6 +229,26 @@ def selftest():
          [1.0, 0.0, 0.0, 0.5])
     c.eq("links with rel", [(x["href"], x["text"], x["rel"]) for x in r["_links"]],
          [("/about/", "About us", ""), ("https://other.example/", "Partner", "nofollow")])
+
+    import contextlib
+    import io
+    log = []
+
+    class Site:
+        def get(self, url):
+            log.append(urlsplit(url).path)
+            return (200, url, "User-agent: *\nDisallow: /private/\n") if url.endswith("/robots.txt") else \
+                (200, url, "<title>T</title><h1>x</h1>")
+    outs = []
+    for argv in (["https://p.test/private/a"], ["https://p.test/ok"],
+                 ["https://p.test/private/a", "--owner-permission"]):
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            outs.append((main(argv, Site()), buf.getvalue().splitlines()[0], list(log)))
+        log.clear()
+    c.eq("robots.txt first: a disallowed path -> one line, exit 0, the page not requested; an allowed one -> JSON; "
+         "--owner-permission -> no robots.txt request, the page fetched",
+         outs, [(0, "not fetched: robots.txt disallows seo-audit https://p.test/private/a", ["/robots.txt"]),
+                (0, "{", ["/robots.txt", "/ok"]), (0, "{", ["/private/a"])])
     return c.done()
 
 
@@ -209,11 +256,4 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a == ["--selftest"]:
         sys.exit(selftest())
-    res = analyse(load(a[0]))
-    links = res.pop("_links")
-    res.pop("_nospace_share")
-    if "--links" in a:
-        res["links"] = [f'{x["href"]} | {x["text"]}' + (f' | rel={x["rel"]}' if x["rel"] else "") for x in links]
-    else:
-        res["links_total"] = len(links)
-    print(json.dumps(res, indent=1, ensure_ascii=False))
+    sys.exit(main(a))

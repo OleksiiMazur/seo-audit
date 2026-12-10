@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Can AI crawlers reach a page, and what do they see without JavaScript?
 
-  ai_access.py <url> [<url> ...] [--no-render] [--chrome PATH]
+  ai_access.py <url> [<url> ...] [--no-render] [--chrome PATH] [--owner-permission]
   ai_access.py --selftest
 
 Two checks, both from the outside:
@@ -17,6 +17,9 @@ Two checks, both from the outside:
 Not checked: whether the server or CDN answers AI bots differently (firewall, "block AI bots"
 switch). Seeing that from outside means pretending to be the bot, which this tool never does.
 The site owner can confirm it from server or CDN logs.
+
+robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: a page it disallows is listed under
+"not compared", not fetched and not rendered. --owner-permission: an audit the owner asked for; fetch anyway.
 """
 import os
 import re
@@ -49,6 +52,7 @@ BOTS = [  # (robots.txt token, kind, what a block stops)
     ("Meta-ExternalAgent", "training", "training Meta models"),
     ("Bytespider", "training", "training ByteDance models"),
 ]
+OWN_TOKEN = "seo-audit"  # the product token of our User-Agent (common.UA)
 CHROMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
 
 
@@ -116,6 +120,19 @@ def status_policy(status):
     if isinstance(status, int) and 400 <= status < 500 and status != 429:
         return "allow all"  # no robots.txt: no restrictions
     return "block all"  # 429, 5xx, network error: unreachable, crawlers assume everything is disallowed
+
+
+def own_access(status, text):
+    """path -> bool: may seo-audit fetch it? Built like crawl.googlebot_access: robots.txt 4xx = no rules;
+    5xx, 429 or no answer = nothing is fetched (RFC 9309 asks to assume complete disallow); otherwise our own
+    group, else `*`."""
+    policy = status_policy(status)
+    if policy == "allow all":
+        return lambda path: True
+    if policy == "block all":
+        return lambda path: False
+    rules = group_for(parse_robots(text)[0], OWN_TOKEN)[1]
+    return lambda path: allowed(rules, path)
 
 
 def path_of(url):
@@ -195,6 +212,7 @@ def main(argv):
     if not urls:
         sys.exit(__doc__)
     no_render = "--no-render" in argv
+    owner = "--owner-permission" in argv
     chrome = None if no_render else find_chrome(argv[argv.index("--chrome") + 1] if "--chrome" in argv else None)
     f = Fetcher()
 
@@ -202,9 +220,10 @@ def main(argv):
     for u in urls:
         s = urlsplit(u)
         by_host.setdefault(f"{s.scheme}://{s.netloc}", []).append(path_of(u))
-    problems, tool = [], []
+    problems, tool, own, skipped = [], [], {}, []
     for host, paths in by_host.items():
         status, _, text = f.get(host + "/robots.txt")
+        own[host] = (lambda path: True) if owner else own_access(status, text)
         policy = status_policy(status)
         print(f"robots.txt  {host}/robots.txt  HTTP {status} -> {policy}"
               + (f", {len(text.splitlines())} lines" if policy == "parse" else ""))
@@ -223,6 +242,11 @@ def main(argv):
         print()
 
     for u in urls:
+        s = urlsplit(u)
+        if not own[f"{s.scheme}://{s.netloc}"](path_of(u)):
+            print(f"page  {u}  not fetched: robots.txt disallows seo-audit\n")
+            skipped.append(u)
+            continue
         status, final, raw = f.get(u)
         print(f"page  {u}  HTTP {status}" + (f" -> {final}" if final and final != u else ""))
         if status != 200:
@@ -258,6 +282,10 @@ def main(argv):
                          if not problems else f"{len(problems)} finding(s)"))
     for p in problems:
         print(f"  - {p}")
+    if skipped:
+        print("not compared: robots.txt disallows seo-audit")
+        for u in skipped:
+            print(f"  - {u}")
     print("Not checked: whether the server or CDN answers AI bots differently. Owner to confirm from logs.")
     for t in tool:
         print(f"tool error: {t}")
@@ -327,6 +355,41 @@ def selftest():
             os.environ.pop("CHROME", None)
         else:
             os.environ["CHROME"] = old
+
+    # robots.txt for our own User-Agent, by hand: `*` disallows /private/; a group named seo-audit replaces `*`
+    import contextlib
+    import io
+    star = "User-agent: *\nDisallow: /private/\n"
+    mine = "User-agent: seo-audit\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+    c.eq("own_access: * disallows /private/; our own group replaces *; 404 = allowed; 503 and no answer = nothing",
+         [own_access(200, star)("/"), own_access(200, star)("/private/x"), own_access(200, mine)("/blog/"),
+          own_access(404, "")("/private/"), own_access(503, star)("/"), own_access("ERR URLError", "")("/")],
+         [True, False, False, True, False, False])
+    log = []
+
+    class Site:
+        def get(self, url):
+            log.append(urlsplit(url).path)
+            return (200, url, star) if url.endswith("/robots.txt") else (200, url, ren)
+    rendered = []
+    saved = {k: globals()[k] for k in ("Fetcher", "find_chrome", "render")}
+    globals().update(Fetcher=Site, find_chrome=lambda explicit=None: "fake-chrome",
+                     render=lambda url, chrome: (rendered.append(urlsplit(url).path), ren)[1])
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            code = main(["https://ex.test/", "https://ex.test/private/"])
+        out1, log1, ren1 = buf.getvalue(), list(log), list(rendered)
+        log.clear()
+        rendered.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["https://ex.test/", "https://ex.test/private/", "--owner-permission"])
+    finally:
+        globals().update(saved)
+    c.eq("disallowed page: neither fetched nor rendered, listed under 'not compared', exit 0",
+         (code, log1, ren1, "not compared: robots.txt disallows seo-audit\n  - https://ex.test/private/" in out1),
+         (0, ["/robots.txt", "/"], ["/"], True))
+    c.eq("--owner-permission: the disallowed page is fetched and rendered", (log, rendered),
+         (["/robots.txt", "/", "/private/"], ["/", "/private/"]))
     return c.done()
 
 

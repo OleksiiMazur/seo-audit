@@ -2,7 +2,8 @@
 """Preflight: are the tools of a task ready right now? Keys, access, Chrome, the site itself.
 
 Self-tests prove the code counts right; the preflight proves the tools answer before a long or paid run.
-It adds 1-2 requests to the site. Key values are never printed: only "there / missing / rejected".
+It adds 2-3 requests to the site: robots.txt, the home page, the sitemap.
+Key values are never printed: only "there / missing / rejected".
 
 Each check gives (tool, level, message), level = ok | warning | problem.
 run.py drops the steps whose tool has a problem (they keep their place in the report with the reason)
@@ -69,10 +70,18 @@ def http_get(url, headers=None, timeout=30):
         return f"ERR {type(e).__name__}", ""
 
 
-def check_site(url, fetch):
-    """fetch(url) -> (status, final_url, html), with our honest User-Agent."""
+def check_site(url, fetch, owner=False):
+    """fetch(url) -> (status, final_url, html), with our honest User-Agent.
+    robots.txt first: when it disallows / for seo-audit, the home page is not requested and the steps that
+    fetch pages get a problem (owner=True, --owner-permission: not checked)."""
     import page
+    from ai_access import own_access, status_policy
     home = "{0.scheme}://{0.netloc}/".format(urlsplit(url))
+    if not owner:
+        st, _, text = fetch(home + "robots.txt")
+        if not own_access(st, text)("/"):
+            why = "" if status_policy(st) == "parse" else f" (robots.txt {'HTTP ' if isinstance(st, int) else ''}{st})"
+            return "site", "problem", f"robots.txt disallows seo-audit on /{why}: ask the owner, then --owner-permission"
     status, _, html = fetch(home)
     if status != 200:
         return "site", "problem", f"{home} answers HTTP {status} to our User-Agent"
@@ -297,11 +306,11 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None, find_s
     fetch = fetch or Fetcher(delay=1.0).get
     out, limits = [], []
     if a.task in ("speed", "ai"):
-        out.append(check_site(a.urls[0], fetch))
+        out.append(check_site(a.urls[0], fetch, getattr(a, "owner_permission", False)))
     if a.task == "tech":
         first = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
                                   if x.strip() and not x.startswith("#"))
-        out.append(check_site(first, fetch))
+        out.append(check_site(first, fetch, getattr(a, "owner_permission", False)))
         if a.sitemap:
             out.append(check_sitemap(a.sitemap, fetch))
         if getattr(a, "sf", False):
@@ -369,6 +378,20 @@ def selftest():
          [check_site(u, fetch)[1] for u in ("https://ok.test/x", "https://no.test/", "https://cf.test/",
                                              "https://thin.test/")],
          ["ok", "problem", "problem", "warning"])
+    deny = "User-agent: seo-audit\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+    pages.update({"https://deny.test/robots.txt": (200, deny),
+                  "https://deny.test/": pages["https://ok.test/"], "https://down.test/robots.txt": (503, ""),
+                  "https://down.test/": pages["https://ok.test/"]})
+    asked = []
+    logged = lambda u: (asked.append(u), fetch(u))[1]  # noqa: E731
+    c.eq("site: robots.txt disallows / for seo-audit -> problem, the home page not requested; 503 -> the same, "
+         "with the code; --owner-permission -> not checked, ok",
+         ([check_site(u, logged)[1:] for u in ("https://deny.test/x", "https://down.test/")], asked,
+          check_site("https://deny.test/", fetch, owner=True)[1]),
+         ([("problem", "robots.txt disallows seo-audit on /: ask the owner, then --owner-permission"),
+           ("problem", "robots.txt disallows seo-audit on / (robots.txt HTTP 503): ask the owner, then "
+                       "--owner-permission")],
+          ["https://deny.test/robots.txt", "https://down.test/robots.txt"], "ok"))
     c.eq("sitemap: 2 <loc> / empty / 404 with the code / index with its first child",
          [check_sitemap(u, fetch)[1:] for u in ("https://ok.test/sitemap.xml", "https://ok.test/empty.xml",
                                                  "https://ok.test/gone.xml", "https://ok.test/index.xml")],

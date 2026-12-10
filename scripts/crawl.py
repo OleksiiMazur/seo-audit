@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Polite crawl of a URL list or a sitemap: one row of SEO fields per page, plus a summary of issues.
 
-  crawl.py --sitemap https://example.com/sitemap.xml out.csv [--delay 1.0] [--limit N]
-  crawl.py --urls urls.txt out.csv [--delay 1.0]
+  crawl.py --sitemap https://example.com/sitemap.xml out.csv [--delay 1.0] [--limit N] [--owner-permission]
+  crawl.py --urls urls.txt out.csv [--delay 1.0] [--owner-permission]
   crawl.py --selftest
 
 One GET at a time (default 1 s apart; 429 -> wait and retry once). Fields come from page.py.
 Dates come from JSON-LD Article/BlogPosting/NewsArticle (datePublished, dateModified).
-Besides the pages, two requests per site: robots.txt (read as Googlebot) before the pages, and one
-made-up address after them (does the site answer 200 for a page that does not exist?).
+Besides the pages, two requests per site: robots.txt before the pages, and one made-up address after
+them (does the site answer 200 for a page that does not exist?).
+robots.txt is read twice from the one answer: as Googlebot (the robots_txt column, "blocked by robots.txt")
+and for our own User-Agent (`seo-audit`, else `*`). An address our group disallows is not fetched: its row
+says `not fetched` and it is left out of every check. --owner-permission: an audit the owner asked for.
 A sitemap may be gzipped (.xml.gz). noindex counts from meta robots, meta googlebot and X-Robots-Tag.
 Words are `n/a` for text written mostly without spaces (Chinese, Japanese, Thai): a count would be wrong.
 The summary lists candidates, not verdicts: check each one by opening the page.
@@ -25,10 +28,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ai_access import allowed, group_for, parse_robots, path_of, status_policy  # noqa: E402
+from ai_access import allowed, group_for, own_access, parse_robots, path_of, status_policy  # noqa: E402
 from common import Checks, Fetcher, canonical_elsewhere  # noqa: E402
 from page import analyse  # noqa: E402
 
+NOT_FETCHED = "not fetched (robots.txt disallows seo-audit)"
 PROBE = "/seo-audit-no-such-page-404/"  # fixed, so a recheck asks for the same address
 SOFT404 = re.compile(r"\b404\b|not found|nicht gefunden|не знайдено", re.I)
 # X-Robots-Tag directives that carry a value after a colon (not a bot name)
@@ -149,7 +153,7 @@ def summary(rows, every=False, site=None):
     probes = [f"{u} (a made-up address answered 200" + (f", after {c} to {fin})" if c else ")")
               for u, st, fin, c in (site or {}).get("probes", []) if st == 200]
     issues = {
-        "not 200": [f'{r["url"]} ({r["status"]})' for r in rows if r["status"] != 200],
+        "not 200": [f'{r["url"]} ({r["status"]})' for r in rows if r["status"] != 200 and not r.get("_not_fetched")],
         "redirected": [f'{r["url"]} -> {r["final_url"]}{codes(r)}' for r in rows if r.get("final_url")],
         "noindex": [r["url"] + src(r) for r in ok if r.get("_noindex")],
         "canonical points elsewhere": [f'{r["url"]} -> {r["canonical"]}' for r in ok if r.get("canonical_elsewhere")],
@@ -162,6 +166,7 @@ def summary(rows, every=False, site=None):
         "soft 404": [r["url"] for r in ok if r.get("_soft404")] + probes,
         "blocked by robots.txt": [r["url"] + ("" if r["robots_txt"] == "blocked" else r["robots_txt"][7:])
                                   for r in rows if r.get("robots_txt", "").startswith("blocked")],
+        NOT_FETCHED: [r["url"] for r in rows if r.get("_not_fetched")],
     }
     return issues if every else {k: v for k, v in issues.items() if v}
 
@@ -184,18 +189,29 @@ def googlebot_access(status, text):
     return lambda path: "allowed" if allowed(rules, path) else "blocked"
 
 
-def crawl(urls, out, fetcher):
-    """(rows, site). Per site: robots.txt before the pages, one made-up address after them."""
+def crawl(urls, out, fetcher, owner=False):
+    """(rows, site). Per site: robots.txt before the pages, one made-up address after them.
+    An address robots.txt disallows for seo-audit is not requested (owner=True: requested anyway)."""
     sites = list(dict.fromkeys(origin(u) for u in urls))
-    access = {o: googlebot_access(*fetcher.get(o + "/robots.txt")[::2]) for o in sites}
+    access, own = {}, {}
+    for o in sites:
+        st, _, text = fetcher.get(o + "/robots.txt")
+        access[o] = googlebot_access(st, text)
+        own[o] = (lambda path: True) if owner else own_access(st, text)
     rows = []
     for u in urls:
-        st, final, html = fetcher.get(u)
-        r = row(u, st, final, html, getattr(fetcher, "last_headers", {}), getattr(fetcher, "last_hops", []))
+        if own[origin(u)](path_of(u)):
+            st, final, html = fetcher.get(u)
+            r = row(u, st, final, html, getattr(fetcher, "last_headers", {}), getattr(fetcher, "last_hops", []))
+        else:
+            r = {"url": u, "status": "not fetched", "_not_fetched": True}  # the other columns stay empty
         r["robots_txt"] = access[origin(u)](path_of(u))
         rows.append(r)
     probes = []
     for o in sites:
+        if not own[o](PROBE):
+            probes.append((o + PROBE, "not fetched", "", ""))
+            continue
         st, final, _ = fetcher.get(o + PROBE)
         hops = ",".join(map(str, getattr(fetcher, "last_hops", [])))
         probes.append((o + PROBE, st, final, hops))
@@ -244,8 +260,8 @@ def selftest():
     c.eq("h1 count shown", s["h1 count is not 1"], ["https://e.test/b/ (2)"])
     c.eq("article without dateModified", s["article without dateModified"], ["https://e.test/a/?x=1&y=2"])
     every = summary(rows, every=True)
-    c.eq("every=True: all 12 issue types, the empty ones as []",
-         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (12, True, []))
+    c.eq("every=True: all 13 issue types, the empty ones as []",
+         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (13, True, []))
     import contextlib
     import io
     site["https://e.test/empty.xml"] = "<urlset></urlset>"
@@ -310,9 +326,15 @@ def blind_spots(c):
         rows, site_info = crawl(got, out, f)
         with open(out, encoding="utf-8") as fh:
             csv_rows = {r["url"][len(n):]: r for r in csv.DictReader(fh)}
-    c.eq("polite: robots.txt first, the pages, one made-up address last; each once",
-         (log[0], log[-1], len(log)), ("/robots.txt", PROBE, 13))
+    c.eq("polite: robots.txt first, the pages, one made-up address last; each once; /private/ (disallowed "
+         "for * and so for seo-audit) never requested: 12 requests, not 13",
+         (log[0], log[-1], len(log), "/private/" in log), ("/robots.txt", PROBE, 12, False))
     issues = summary(rows, site=site_info, every=True)
+    c.eq("not fetched: listed under the new type, status 'not fetched' in the csv, out of 'not 200' and of "
+         "every content check",
+         (issues[NOT_FETCHED], csv_rows["/private/"]["status"], csv_rows["/private/"]["title"],
+          [k for k, v in issues.items() if any("/private/" in x for x in v)]),
+         ([f"{n}/private/"], "not fetched", "", [NOT_FETCHED]))
     c.eq("1. relative canonical: to itself not elsewhere, to another page elsewhere",
          issues["canonical points elsewhere"], [f"{n}/rel-other/ -> /rel-self/"])
     c.eq("3-4. noindex from meta googlebot and from X-Robots-Tag; another bot's header is not Google's",
@@ -327,21 +349,41 @@ def blind_spots(c):
          ("2", "301,302", [f"{n}/old/ -> {n}/new/ (301,302)"]))
     c.eq("7. soft 404: a 200 page titled 'not found', and the made-up address answering 200",
          issues["soft 404"], [f"{n}/gone-soft/", f"{n}{PROBE} (a made-up address answered 200)"])
-    c.eq("8. robots.txt: Googlebot's own group replaces *, so /private/ is open and /nogoogle/ is not",
+    c.eq("8. robots.txt: Googlebot's own group replaces *, so /private/ is open to Google (column unchanged, "
+         "although seo-audit did not fetch it) and /nogoogle/ is not",
          (issues["blocked by robots.txt"], csv_rows["/private/"]["robots_txt"]),
          ([f"{n}/nogoogle/x/"], "allowed"))
+    with tempfile.TemporaryDirectory() as tmp:
+        log.clear()
+        crawl(got, Path(tmp) / "c.csv", f, owner=True)
+    c.eq("--owner-permission: /private/ is fetched again, 13 requests", ("/private/" in log, len(log)), (True, 13))
+    robots = site["/robots.txt"]
     site["/robots.txt"] = (503, "", {}, [], None)
     site[PROBE] = (404, "", {}, [], None)
     with tempfile.TemporaryDirectory() as tmp:
+        log.clear()
         rows, site_info = crawl([n + "/uk/"], Path(tmp) / "c.csv", f)
     issues = summary(rows, site=site_info, every=True)
-    c.eq("8. robots.txt 503: Google treats every page as blocked; a real 404 for the made-up address",
-         (issues["blocked by robots.txt"], issues["soft 404"]), ([f"{n}/uk/ (robots.txt HTTP 503)"], []))
+    c.eq("8. robots.txt 503: Google treats every page as blocked; seo-audit fetches nothing, not even the "
+         "made-up address",
+         (issues["blocked by robots.txt"], issues[NOT_FETCHED], issues["soft 404"], log),
+         ([f"{n}/uk/ (robots.txt HTTP 503)"], [f"{n}/uk/"], [], ["/robots.txt"]))
+    with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
+        main(["--urls", str(write_list(Path(tmp), [n + "/uk/"])), str(Path(tmp) / "c.csv")], f)
+    c.eq("a made-up address not requested is said so in the output",
+         f"made-up address not requested (robots.txt disallows seo-audit): {n}{PROBE}" in buf.getvalue(), True)
+    site["/robots.txt"] = robots
     with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
         main(["--sitemap", n + "/sitemap.xml.gz", str(Path(tmp) / "c.csv")], f)
-    table = [x for x in buf.getvalue().splitlines() if re.match(r"  \S.*\s\d+$", x)][:12]
-    c.eq("the count table lists all 12 types, old ones first in the old order, new ones last",
-         [x.split("  ")[1].strip() for x in table][-3:], ["broken JSON-LD", "soft 404", "blocked by robots.txt"])
+    table = [m[1] for m in (re.match(r"  (\S.*?)\s+\d+$", x) for x in buf.getvalue().splitlines()) if m][:13]
+    c.eq("the count table lists all 13 types, old ones first in the old order, new ones last",
+         table[-4:], ["broken JSON-LD", "soft 404", "blocked by robots.txt", NOT_FETCHED])
+
+
+def write_list(d, urls):
+    f = d / "urls.txt"
+    f.write_text("\n".join(urls) + "\n", encoding="utf-8")
+    return f
 
 
 def main(a, fetcher=None):
@@ -358,7 +400,7 @@ def main(a, fetcher=None):
     if not urls:
         print(no_pages(seen) if seen else "0 pages: the URL list is empty")
         return 1
-    rows, site = crawl(urls, out, fetcher)
+    rows, site = crawl(urls, out, fetcher, owner="--owner-permission" in a)
     print(f"{len(rows)} pages -> {out}\n\nissue candidates (pages):")
     issues = summary(rows, every=True, site=site)
     for issue, items in issues.items():
@@ -369,6 +411,9 @@ def main(a, fetcher=None):
             print(f"  {x}")
         if len(items) > 10:
             print(f"  ... {len(items) - 10} more in {out}")
+    for u, st, _, _ in site["probes"]:
+        if st == "not fetched":
+            print(f"\nmade-up address not requested (robots.txt disallows seo-audit): {u}")
     return 0
 
 

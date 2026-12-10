@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """One command per audit task. The task fixes the steps, so the same inputs give a report with the same sections.
 
-  run.py speed <url> [...]
-  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf]
+  run.py speed <url> [...] [--owner-permission]
+  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf] [--owner-permission]
   run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--runs 3] [--max-usd 2]]
+               [--owner-permission]
   run.py gsc   --site <sc-domain:example.com | https://example.com/>
   run.py recheck <out/.../report.md>
   run.py verify  <out/.../report.md>
@@ -21,6 +22,9 @@ What each task runs, always in this order:
   recheck  the task of an earlier report with the same inputs, plus "What changed" per step
 
 Every run starts with selftest_all.py; a step whose script fails its self-test is dropped.
+robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: page.py, crawl.py and ai_access.py
+list a disallowed address and do not fetch it. --owner-permission (an audit the owner asked for) passes the
+flag to those three and says so in the report header; a recheck repeats it.
 A step that does not run (input not given, self-test failed) keeps its place and says why,
 so two reports of one task always have the same sections in the same order.
 Output: out/<host>/<date>-<task>[-N]/report.md, plus NN-<step>.txt with the full output of each step.
@@ -96,6 +100,10 @@ def parse(argv):
     for name in ("speed", "tech", "ai", "gsc"):
         sub.choices[name].add_argument("--preflight", action="store_true",
                                        help="only the preflight: are keys, access, Chrome and the site ready")
+    for name in ("speed", "tech", "ai"):
+        sub.choices[name].add_argument("--owner-permission", action="store_true",
+                                       help="the owner asked for this audit: fetch addresses robots.txt "
+                                            "disallows for seo-audit")
     p = sub.add_parser("recheck")
     p.add_argument("report")
     p = sub.add_parser("verify", help="were generated files or the report above '## Findings' edited?")
@@ -130,15 +138,16 @@ def step(key, title, script, cmds=(), skip=None, later=None, summary=None):
 
 def steps(a, d):
     """The fixed steps of a task. d = the run's output folder."""
+    own = ["--owner-permission"] if getattr(a, "owner_permission", False) else []
     if a.task == "speed":
         return [step("users", "Real users (CrUX p75), lab median of 3 runs, heaviest files", "psi.py",
                      [[*a.urls, "-r", "3", "--heavy", "10", "--save", d / "psi"]]),
-                step("html", "What the HTML loads", "page.py", [[u] for u in a.urls], summary=page_summary)]
+                step("html", "What the HTML loads", "page.py", [[u, *own] for u in a.urls], summary=page_summary)]
     if a.task == "tech":
         src = ["--sitemap", a.sitemap] if a.sitemap else ["--urls", a.urls]
         lim = ["--limit", str(a.limit)] if a.limit else []
         return [step("crawl", "Crawl: one row per page, issue candidates", "crawl.py",
-                     [[*src, d / "crawl.csv", *lim]]),
+                     [[*src, d / "crawl.csv", *lim, *own]]),
                 step("templates", "Text shared by pages of one template", "template_compare.py",
                      [a.template] if a.template else [], None if a.template else "not run: no --template given"),
                 step("sf", "Screaming Frog: what following links finds (a separate source)", "sf.py",
@@ -149,7 +158,7 @@ def steps(a, d):
         base += ["--name", a.name] if a.name else []
         no_q = None if a.queries else "not run: no --queries given"
         return [step("access", "AI-bot access: robots.txt per bot, the page without JavaScript vs rendered",
-                     "ai_access.py", [a.urls]),
+                     "ai_access.py", [[*a.urls, *own]]),
                 step("cited", "AI search (OpenAI): cited, consulted, named", "ai_citations.py",
                      [[a.queries, d / "ai", *base]] if a.queries else [], no_q, summary=citations_summary),
                 step("forced", "AI search again, forced to search, for the queries answered from memory",
@@ -201,14 +210,16 @@ def page_summary(runs):
     """page.py JSON per page -> one table row each, plus the blocking files by name."""
     head = ["page", "blocking JS", "blocking CSS", "preconnect", "preload", "img", "lazy", "first img lazy",
             "img no size"]
-    rows, files = [], []
+    rows, files, skipped = [], [], []
     for cmd, out in runs:
         src = str(cmd[0])
         page = (urllib.parse.urlparse(src).path or "/") if "://" in src else Path(src).name
         try:
             r = json.loads(out)
         except ValueError:
-            rows.append([page, "no data"] + [""] * (len(head) - 2))
+            nf = next((x for x in out.splitlines() if x.startswith("not fetched: ")), None)
+            rows.append([page, "not fetched" if nf else "no data"] + [""] * (len(head) - 2))
+            skipped += [nf] if nf else []
             continue
         n = lambda v: len(v) if isinstance(v, list) else v  # noqa: E731
         rows.append([page, n(r["blocking_head_scripts"]), n(r["render_blocking_css"]), n(r["preconnects"]),
@@ -217,7 +228,8 @@ def page_summary(runs):
         files += [f"{page}  JS   {x}" for x in r["blocking_head_scripts"]]
         files += [f"{page}  CSS  {x}" for x in r["render_blocking_css"]]
     return "\n".join([md_table(head, rows)] + (["", "Blocking files:", ""] + [f"- `{x}`" for x in files]
-                                                if files else []))
+                                                if files else [])
+                     + (["", "Not fetched:", ""] + [f"- {x}" for x in skipped] if skipped else []))
 
 
 def citations_summary(runs):
@@ -445,6 +457,8 @@ def render(a, argv, d, today, failed, results, since=None, inputs=None, moved=()
          f"| Self-tests | {'failed: ' + ', '.join(sorted(failed)) + ' (their steps are dropped)' if failed else 'all passed'} |",
          f"| Preflight | {pre_row} |",
          *([f"| Limits | {limits} |"] if limits else []),
+         *(["| Owner permission | robots.txt for seo-audit not applied (--owner-permission) |"]
+           if getattr(a, "owner_permission", False) else []),
          f"| Full output | `{show(d)}/` |"]
     if since:
         L.append(f"| Re-check of | `{show(since[0])}` |")
@@ -590,6 +604,15 @@ def selftest():
     g = steps(A("gsc", "--site", "sc-domain:ex.test"), o)
     c.eq("gsc: by page, by query, opportunities", [flat(s)[0][2:] for s in g],
          [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"]])
+    own = "--owner-permission"
+    with_own = [steps(A("speed", "https://ex.test/", own), o),
+                steps(A("tech", "--sitemap", "https://ex.test/s.xml", "--sf", own), o),
+                steps(A("ai", "https://ex.test/", "--queries", "q.txt", "--country", "DE", own), o)]
+    passed = lambda tasks: sorted(s["script"] for st in tasks for s in st  # noqa: E731
+                                  if any(own in map(str, cmd) for cmd in s["cmds"]))
+    c.eq("--owner-permission: passed to page.py, crawl.py and ai_access.py only; without it: to none",
+         (passed(with_own), passed([sp, steps(A("tech", "--sitemap", "https://ex.test/s.xml", "--sf"), o)])),
+         (["ai_access.py", "crawl.py", "page.py"], []))
     na = steps(A("ai", "https://ex.test/"), o)
     c.eq("ai without --queries: both AI-search steps keep their place", [s["skip"] for s in na],
          [None, "not run: no --queries given", "not run: no --queries given"])
@@ -679,6 +702,11 @@ def selftest():
         distinct = {"blocking_head_scripts": ["/j"], "render_blocking_css": ["/c1", "/c2"], "preconnects": 3,
                     "preloads": ["/p"] * 4, "img_total": 5, "img_lazy": 6, "first_img_lazy": False,
                     "img_without_dimensions": 7}
+        c.eq("page table: a page robots.txt disallows shows page.py's line, not 'no data' and not a traceback",
+             page_summary([(["https://x.test/private/", "--owner-permission"],
+                            "not fetched: robots.txt disallows seo-audit https://x.test/private/\n")]).splitlines()[2:],
+             ["| /private/ | not fetched |  |  |  |  |  |  |  |", "", "Not fetched:", "",
+              "- not fetched: robots.txt disallows seo-audit https://x.test/private/"])
         c.eq("page table: every column from its own field",
              page_summary([(["https://x.test/p/"], json.dumps(distinct))]).splitlines()[2],
              "| /p/ | 1 | 2 | 3 | 4 | 5 | 6 | no | 7 |")
@@ -861,6 +889,38 @@ def selftest():
              ("tool version changed: Screaming Frog SEO Spider 25.1 -> Screaming Frog SEO Spider 26.0; "
               "a difference may come from the tool, not the site" in part(dv), "tool version changed" in part(ds),
               "+  internal 4xx/5xx  1" in part(ds)), (True, False, True))
+
+        # crawl.py gained "not fetched (robots.txt disallows seo-audit)": in a recheck, a tool change
+        types12 = types10 + ["soft 404", "blocked by robots.txt"]
+        nf = "not fetched (robots.txt disallows seo-audit)"
+        old12 = t / "ex.test" / "2026-12-09-tech"
+        old12.mkdir()
+        (old12 / "report.md").write_text(f'<!-- run.py {json.dumps({"argv": argv})} -->\n', encoding="utf-8")
+        (old12 / "01-crawl.txt").write_text(
+            f"$ python3 -I scripts/crawl.py x\n{head}{table({k: 0 for k in types12})}\nexit 0\n", encoding="utf-8")
+        out13 = f"{head}{table({**{k: 0 for k in types12}, nf: 1})}\n\n{nf}: 1\n  https://ex.test/private/\n"
+
+        def tech13(cmd, **kw):
+            return R(0, out13) if Path(cmd[2]).name == "crawl.py" else fake(1)(cmd)
+        _, d13 = ex(["recheck", str(old12 / "report.md")], t, "2026-12-10", tech13, quiet)
+        changed = (d13 / "report.md").read_text().split("### 1.")[1].split("### 2.")[0]
+        c.eq("recheck after the robots.txt rule: the new type named as a tool change, its rows left out of the diff",
+             (f"new check types (not a site change): {nf}" in changed, "No change." in changed), (True, True))
+
+        cmds = []
+
+        def seen_cmds(cmd, **kw):
+            cmds.append([str(x) for x in cmd[3:]])
+            return fake(1)(cmd)
+        _, dw = ex(["tech", "--sitemap", "https://ex.test/s.xml", "--owner-permission"], t, "2026-12-10", seen_cmds,
+                   quiet)
+        cmds.clear()
+        _, dwr = ex(["recheck", str(dw / "report.md")], t, "2026-12-11", seen_cmds, quiet)
+        row = "| Owner permission | robots.txt for seo-audit not applied (--owner-permission) |"
+        c.eq("--owner-permission: one header row; a recheck repeats the flag from the saved argv",
+             (row in (dw / "report.md").read_text(), row in (dwr / "report.md").read_text(),
+              [x for x in cmds if x and x[0] == "--sitemap"]),
+             (True, True, [["--sitemap", "https://ex.test/s.xml", f"{dwr}/crawl.csv", "--owner-permission"]]))
     return c.done()
 
 

@@ -20,7 +20,7 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 | Task | Answers | Runs, always in this order |
 |---|---|---|
 | `speed` | How fast is it for real users? What in the HTML delays rendering? | `psi.py` (CrUX p75, lab median of 3, heaviest files), `page.py` per URL |
-| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do template pages repeat one text? With `--sf`: what does following links find (broken internal links, redirect chains, pages left out of the sitemap)? | `crawl.py` (12 issue types, each listed with its count, zeros included), `template_compare.py`, `sf.py` (optional, needs Screaming Frog) |
+| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do template pages repeat one text? With `--sf`: what does following links find (broken internal links, redirect chains, pages left out of the sitemap)? | `crawl.py` (13 issue types, each listed with its count, zeros included), `template_compare.py`, `sf.py` (optional, needs Screaming Frog) |
 | `ai` | May AI bots read the pages? Is the content there without JavaScript? Does AI search cite the site, only read it, or name it? | `ai_access.py`, `ai_citations.py`, then the queries answered from memory again with `--force-search` |
 | `gsc` | What gets clicks, which queries sit at position 4-20, where do several pages compete for one query? | `gsc.py` by page, by query, opportunities |
 | `recheck` | What changed since an earlier report? | the earlier task with the same inputs |
@@ -34,7 +34,7 @@ A full audit is `speed`, `tech`, `ai`, `gsc`, in this order. The skill ([`.claud
 2. **A script runs on a real site only after its self-test passes.** Most wrong numbers in audits come from a parser nobody checked.
 3. **Real users over the lab, the median over one run.** One lab run can show a 13 s LCP that the next two runs do not repeat.
 4. **"Visible from outside: X", not "your site is broken: X".** An outside audit cannot see the owner's analytics or constraints.
-5. **Be a polite visitor.** One request at a time, 1 s apart, honest User-Agent, never pretend to be Googlebot. The one exception is the optional `--sf` step: the free Screaming Frog runs at its own speed, so it is for small sites, and its step warns when the site answers 403/429/503.
+5. **Be a polite visitor.** One request at a time, 1 s apart, honest User-Agent, never pretend to be Googlebot. robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: an address it disallows is listed, not fetched; `--owner-permission` for an audit the owner asked for. The one exception is the optional `--sf` step: the free Screaming Frog runs at its own speed, so it is for small sites, and its step warns when the site answers 403/429/503.
 6. **Re-check before sending.** A finding fixed last week destroys the whole report.
 
 ## Scripts
@@ -43,14 +43,14 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 
 | Script | Answers | Self-test |
 |---|---|---|
-| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 40 |
+| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 44 |
 | `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
 | `speed_tree.py` | What to do about a slow page: from saved PSI runs (median run, as `psi.py`) the largest LCP subpart picks the branches (lazy first image, preload, fetchpriority, preconnect, server, blocking CSS, fonts), CLS culprits grouped; a task only when the users columns say slow; animation and JS rendering marked "check by hand" | 11 |
-| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 16 |
-| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot | 21 |
+| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 17 |
+| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot, not fetched because robots.txt disallows `seo-audit` | 24 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
-| `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 21 |
+| `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 26 |
 | `ai_citations.py` | Does AI search cite the site, only read it, or name it? N runs per query, output as shares (`cited 2 of 3`); spending cap checked before every run | 19 |
 | `sf.py` | What following links finds, from a Screaming Frog crawl (free version: up to 500 URLs): internal 4xx/5xx with the pages linking to them, internal redirects and chains, blocked by robots.txt, indexable pages missing from the sitemap. A separate source: titles, words and duplicates are not taken, nothing is compared with `crawl.py`. Columns read by name; a missing one stops with the tool version | 15 |
 | `links.py` | Outside the tasks: links by destination pattern from a Screaming Frog export; re-check a random sample live | 5 |

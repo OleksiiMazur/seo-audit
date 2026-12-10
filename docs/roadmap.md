@@ -39,7 +39,9 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 
 ## Now
 
-### 1. Obey robots.txt for our own User-Agent
+### 1. Obey robots.txt for our own User-Agent ✅ 10 Dec 2026
+
+Done as below. Two small additions: the preflight message names the robots.txt status when it does not answer or answers 5xx/429 (`robots.txt disallows seo-audit on / (robots.txt HTTP 503): ...`); `page.py` now waits 1 s between robots.txt and the page.
 
 **Gap.**
 - `crawl.py` reads robots.txt only the way Googlebot does (`googlebot_access`). Then it fetches every address in the list.
