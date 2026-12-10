@@ -1,0 +1,37 @@
+$ python3 -I scripts/ai_access.py https://haveimpact.online/ https://haveimpact.online/ueber-mich/
+robots.txt  https://haveimpact.online/robots.txt  HTTP 200 -> parse, 30 lines
+  kind     bot                 group           blocked among 2 checked path(s)
+  search   Googlebot           *               -
+  search   Bingbot             *               -
+  search   OAI-SearchBot       OAI-SearchBot   -
+  search   Claude-SearchBot    *               -
+  search   PerplexityBot       PerplexityBot   -
+  search   Applebot            *               -
+  user     ChatGPT-User        *               -
+  user     Claude-User         *               -
+  user     Perplexity-User     *               -
+  training GPTBot              GPTBot          -
+  training ClaudeBot           ClaudeBot       -
+  training CCBot               *               -
+  training Google-Extended     Google-Extended -
+  training Applebot-Extended   *               -
+  training Meta-ExternalAgent  *               -
+  training Bytespider          *               -
+
+page  https://haveimpact.online/  HTTP 200
+            raw HTML (no JS)                  rendered (Chrome)
+  words     1114                              1114
+  H1        1 Ich kümmere mich um Ihre We…    1 Ich kümmere mich um Ihre We…
+  JSON-LD   Answer, Country, FAQPage, Offer…  Answer, Country, FAQPage, Offer, Person…
+  same content without JavaScript
+
+page  https://haveimpact.online/ueber-mich/  HTTP 200
+            raw HTML (no JS)                  rendered (Chrome)
+  words     669                               669
+  H1        1 Oleksii Mazur, WordPress-En…    1 Oleksii Mazur, WordPress-En…
+  JSON-LD   Person, ProfilePage               Person, ProfilePage
+  same content without JavaScript
+
+Summary: search and user bots may read every checked page; the content is in the HTML
+Not checked: whether the server or CDN answers AI bots differently. Owner to confirm from logs.
+exit 0

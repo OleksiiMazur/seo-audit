@@ -1,0 +1,42 @@
+$ python3 -I scripts/psi.py https://haveimpact.online/ https://haveimpact.online/website-schneller-machen/ https://haveimpact.online/en/ -r 3 --heavy 10 --save out/haveimpact.online/2026-12-04-speed-2/psi
+url                                                  device  users LCP  users INP  users CLS  users TTFB  lab score          lab LCP  lab TBT  lab CLS
+https://haveimpact.online/                           mobile  -          -          -          -           100 (99/100/100)   0.9 s    0 ms     0.000
+https://haveimpact.online/website-schneller-machen/  mobile  -          -          -          -           100 (98/100/100)   0.9 s    0 ms     0.013
+https://haveimpact.online/en/                        mobile  -          -          -          -           100 (100/100/100)  0.9 s    0 ms     0.000
+
+https://haveimpact.online/ mobile (median run): page 0.11 MB; largest 10:
+      27 KB  25 %  Document   https://haveimpact.online/
+      16 KB  15 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2
+      16 KB  15 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-500-normal.woff2
+      15 KB  14 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2
+      11 KB  10 %  Script     https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092
+       6 KB   5 %  Stylesheet https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/appear.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/lazy.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/header.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/sections/hero-trust.js?ver=179
+
+https://haveimpact.online/website-schneller-machen/ mobile (median run): page 0.11 MB; largest 10:
+      29 KB  26 %  Document   https://haveimpact.online/website-schneller-machen/
+      16 KB  14 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2
+      16 KB  14 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-500-normal.woff2
+      15 KB  14 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2
+      11 KB   9 %  Script     https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092
+       6 KB   5 %  Stylesheet https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/sections/why.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/appear.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/lazy.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/header.js?ver=1795999941
+
+https://haveimpact.online/en/ mobile (median run): page 0.11 MB; largest 10:
+      26 KB  24 %  Document   https://haveimpact.online/en/
+      16 KB  15 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2
+      16 KB  15 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-500-normal.woff2
+      15 KB  14 %  Font       https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2
+      11 KB  10 %  Script     https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092
+       6 KB   5 %  Stylesheet https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/appear.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/lazy.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/core/header.js?ver=1795999941
+       2 KB   2 %  Script     https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/sections/hero-trust.js?ver=179
+exit 0

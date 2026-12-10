@@ -1,0 +1,15 @@
+$ python3 -I scripts/crawl.py --sitemap https://haveimpact.online/wp-sitemap.xml out/haveimpact.online/2026-12-04-tech/crawl.csv
+12 pages -> <out>/crawl.csv
+
+issue candidates (pages):
+  not 200                        0
+  redirected                     0
+  noindex                        0
+  canonical points elsewhere     0
+  no canonical                   0
+  duplicate title                0
+  no meta description            0
+  h1 count is not 1              0
+  article without dateModified   0
+  broken JSON-LD                 0
+exit 0

@@ -1,0 +1,7 @@
+$ python3 -I scripts/gsc.py --site sc-domain:haveimpact.online opportunities
+sc-domain:haveimpact.online, 2026-09-10 .. 2026-12-08, 7 query+page rows, min impressions 20
+
+striking distance (position 4-20): 0
+
+cannibalization candidates: 0
+exit 0

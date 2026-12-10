@@ -1,0 +1,8 @@
+$ python3 -I scripts/ai_citations.py out/haveimpact/ai-queries.txt out/haveimpact.online/2026-12-04-ai-3/ai --target haveimpact.online --country DE --max-usd 1 --name haveImpact
+[1] 'WordPress Website schneller machen lassen Neustadt an der Weinstraße': haveimpact.online cited=False named=False cited=4 $0.055
+[2] 'Webdesigner für kleine Unternehmen in Neustadt an der Weinstraße': haveimpact.online cited=False named=False cited=5 $0.047
+[3] 'Was kostet WordPress Wartung pro Monat für eine kleine Firma?': haveimpact.online cited=False named=False cited=3 $0.021
+[4] 'Website erstellen lassen Pfalz Preis': haveimpact.online cited=False named=False cited=2 $0.021
+[5] 'haveimpact.online Erfahrungen': haveimpact.online cited=True named=True cited=2 $0.052
+total $0.195; 5 rows -> <out>/ai/results.csv
+exit 0

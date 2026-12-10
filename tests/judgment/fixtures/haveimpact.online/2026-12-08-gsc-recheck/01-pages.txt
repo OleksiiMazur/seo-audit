@@ -1,0 +1,19 @@
+$ python3 -I scripts/gsc.py --site sc-domain:haveimpact.online perf --by page
+sc-domain:haveimpact.online, 2026-11-11 .. 2026-12-08 (last day with data: 2026-12-05)
+total: clicks 4, impressions 51, CTR 7.8%, avg position 16.7
+impressions in rows: 100, total 51 (one search showing several of your pages counts once per page)
+
+page                                                        clicks  impr    CTR   pos
+----------------------------------------------------------  ------  ----  -----  ----
+https://haveimpact.online/                                       4    30  13.3%   5.6
+https://haveimpact.online/ueber-mich/                            1    14   7.1%   4.4
+https://haveimpact.online/website-schneller-machen/              1     9  11.1%   4.2
+https://haveimpact.online/en/                                    0    13   0.0%   3.8
+https://haveimpact.online/en/about/                              0     6   0.0%   5.5
+https://haveimpact.online/en/contact/                            0     8   0.0%   4.2
+https://haveimpact.online/en/wordpress-speed-optimization/       0    10   0.0%  63.8
+https://haveimpact.online/kontakt/                               0     5   0.0%   3.2
+https://haveimpact.online/uk/                                    0     2   0.0%   4.5
+https://haveimpact.online/uk/pro-mene/                           0     2   0.0%  10.0
+https://haveimpact.online/uk/pryskorennia-saitu-wordpress/       0     1   0.0%   9.0
+exit 0

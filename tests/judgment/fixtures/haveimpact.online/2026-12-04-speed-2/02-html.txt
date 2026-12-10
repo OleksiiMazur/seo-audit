@@ -1,0 +1,211 @@
+$ python3 -I scripts/page.py https://haveimpact.online/
+{
+ "title": "WordPress-Entwickler in Neustadt/Weinstraße | haveImpact",
+ "meta_description": "Ich mache WordPress-Websites schneller, baue neue und betreue sie. Zum Festpreis und direkt mit mir, ohne Vermittler dazwischen.",
+ "meta_robots": "max-image-preview:large",
+ "canonical": [
+  "https://haveimpact.online/"
+ ],
+ "hreflang": [
+  "de",
+  "en",
+  "uk",
+  "x-default"
+ ],
+ "og_image": "https://haveimpact.online/wp-content/themes/haveimpact/assets/img/og-default.png",
+ "h1_count": 1,
+ "headings": [
+  "h1: Ich kümmere mich um Ihre Website. Sie kümmern sich um Ihre Kunden.",
+  "h2: Seien wir ehrlich: Sie brauchen keine Website, die einfach nur gut aussieht.",
+  "h3: Website schneller machen",
+  "h3: Neue Website",
+  "h3: Wartung",
+  "h2: Was Sie von mir erwarten können",
+  "h2: Sie arbeiten direkt mit mir.",
+  "h2: Was andere über die Zusammenarbeit sagen",
+  "h2: Häufige Fragen",
+  "h2: Was kann ich für Ihre Website tun?"
+ ],
+ "visible_words": 1114,
+ "jsonld_types": [
+  "Answer",
+  "Country",
+  "FAQPage",
+  "Offer",
+  "Person",
+  "PostalAddress",
+  "ProfessionalService",
+  "Question",
+  "Service",
+  "WebSite"
+ ],
+ "jsonld_parse_errors": 0,
+ "microdata_types": [],
+ "scripts_by_mode": {
+  "module": 7
+ },
+ "blocking_head_scripts": [],
+ "inline_scripts": 2,
+ "render_blocking_css": [
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941"
+ ],
+ "preloads": [
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2",
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/boot.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/scene.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/motion.js?ver=1795999941"
+ ],
+ "preconnects": [],
+ "img_total": 3,
+ "img_without_dimensions": 0,
+ "img_lazy": 3,
+ "first_img_lazy": true,
+ "img_missing_alt": 0,
+ "links_total": 42
+}
+exit 0
+
+$ python3 -I scripts/page.py https://haveimpact.online/website-schneller-machen/
+{
+ "title": "WordPress schneller machen zum Festpreis | haveImpact",
+ "meta_description": "Ihre WordPress-Website lädt langsam? Ich prüfe kostenlos, was sie bremst, und mache sie zum Festpreis schneller – auch mit Elementor oder Divi.",
+ "meta_robots": "max-image-preview:large",
+ "canonical": [
+  "https://haveimpact.online/website-schneller-machen/"
+ ],
+ "hreflang": [
+  "de",
+  "en",
+  "uk",
+  "x-default"
+ ],
+ "og_image": "https://haveimpact.online/wp-content/themes/haveimpact/assets/img/og-default.png",
+ "h1_count": 1,
+ "headings": [
+  "h1: Ich mache Ihre WordPress-Website schneller.",
+  "h2: Warum ist meine Website langsam?",
+  "h2: Schnell oder gut zu finden? Am besten beides.",
+  "h3: Nur schneller machen",
+  "h3: Nur für Google optimieren",
+  "h3: Bei mir: beides in einem Paket",
+  "h2: Ihre WordPress-Website wird schneller. Zum Festpreis.",
+  "h2: Sie arbeiten direkt mit mir.",
+  "h2: Damit Sie nichts riskieren",
+  "h3: Nachweislich schneller. Oder Geld zurück.",
+  "h2: Von der Prüfung bis zum Bericht",
+  "h3: Sie lassen Ihre Website kostenlos prüfen.",
+  "h3: Sie bekommen das Prüfergebnis mit Festpreis.",
+  "h3: Ich mache Ihre Website schneller.",
+  "h3: Sie bekommen einen Bericht.",
+  "h2: Häufige Fragen",
+  "h2: Der erste Schritt kostet nichts",
+  "h3: Wo ist der Haken?",
+  "h2: Sie suchen eine andere Leistung? Das mache ich außerdem.",
+  "h3: Neue Website",
+  "h3: Wartung"
+ ],
+ "visible_words": 1657,
+ "jsonld_types": [
+  "Answer",
+  "Country",
+  "FAQPage",
+  "Offer",
+  "PriceSpecification",
+  "Question",
+  "Service"
+ ],
+ "jsonld_parse_errors": 0,
+ "microdata_types": [],
+ "scripts_by_mode": {
+  "module": 8
+ },
+ "blocking_head_scripts": [],
+ "inline_scripts": 2,
+ "render_blocking_css": [
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941"
+ ],
+ "preloads": [
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2",
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/boot.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/scene.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/motion.js?ver=1795999941"
+ ],
+ "preconnects": [],
+ "img_total": 1,
+ "img_without_dimensions": 0,
+ "img_lazy": 1,
+ "first_img_lazy": true,
+ "img_missing_alt": 0,
+ "links_total": 53
+}
+exit 0
+
+$ python3 -I scripts/page.py https://haveimpact.online/en/
+{
+ "title": "WordPress developer in Neustadt, Germany | haveImpact",
+ "meta_description": "I make WordPress websites faster, build new ones and maintain them. At a fixed price and directly with me, with no middlemen.",
+ "meta_robots": "max-image-preview:large",
+ "canonical": [
+  "https://haveimpact.online/en/"
+ ],
+ "hreflang": [
+  "de",
+  "en",
+  "uk",
+  "x-default"
+ ],
+ "og_image": "https://haveimpact.online/wp-content/themes/haveimpact/assets/img/og-default.png",
+ "h1_count": 1,
+ "headings": [
+  "h1: I take care of your website. You take care of your customers.",
+  "h2: Let's be honest: you don't need a website that just looks good.",
+  "h3: Speed up your website",
+  "h3: New website",
+  "h3: Maintenance",
+  "h2: What you can expect from me",
+  "h2: You work directly with me.",
+  "h2: What others say about working with me",
+  "h2: Frequently asked questions",
+  "h2: What can I do for your website?"
+ ],
+ "visible_words": 1164,
+ "jsonld_types": [
+  "Answer",
+  "Country",
+  "FAQPage",
+  "Offer",
+  "Person",
+  "PostalAddress",
+  "ProfessionalService",
+  "Question",
+  "Service",
+  "WebSite"
+ ],
+ "jsonld_parse_errors": 0,
+ "microdata_types": [],
+ "scripts_by_mode": {
+  "module": 7
+ },
+ "blocking_head_scripts": [],
+ "inline_scripts": 2,
+ "render_blocking_css": [
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/css/site.css?ver=1795999941"
+ ],
+ "preloads": [
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-400-normal.woff2",
+  "font https://haveimpact.online/wp-content/themes/haveimpact/assets/fonts/onest-latin-600-normal.woff2",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/boot.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/scene.js?ver=1795999941",
+  "https://haveimpact.online/wp-content/themes/haveimpact/assets/dist/js/lib/motion.js?ver=1795999941"
+ ],
+ "preconnects": [],
+ "img_total": 3,
+ "img_without_dimensions": 0,
+ "img_lazy": 3,
+ "first_img_lazy": true,
+ "img_missing_alt": 0,
+ "links_total": 42
+}
+exit 0

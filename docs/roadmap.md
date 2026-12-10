@@ -130,7 +130,9 @@ Recheck cases (`tests/judgment/recheck/`): 6 of 6 with the "Reading a recheck" s
 
 **Done when.** README links `tests/judgment/`, and the table has one row per case with both grades, each checked against its file in `runs/`.
 
-### 3. Make the judgment cases runnable from a clone
+### 3. Make the judgment cases runnable from a clone ✅ 10 Dec 2026
+
+Copied 18 files; the read-through found one `/home/` path (the hidden run.py line of the ai report, replaced) and one person's name, the query "oleksii mazur" in Search Console, kept (my own name, already public). The copies keep their headers word for word, so "Full output" still names `out/...`; the step files sit next to each report.
 
 **Gap.** Cases R and P1 and recheck case 1 read `out/haveimpact.online/...`. That folder is local only (`out/` is in `.gitignore`), so a clone of the public repo cannot run them.
 
