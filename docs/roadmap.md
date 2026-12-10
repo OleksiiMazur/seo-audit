@@ -1,28 +1,80 @@
 # Roadmap
 
-What to build next, and why. Each item names the gap as found in the code or the tests, the change, and the check that shows it is done.
+What to build next, and why. Each item names the gap as found in the code or the tests, how to make the change (files, functions, self-tests), and the check that shows it is done. A session on the laptop can work from this file alone.
 
 Source: an outside review of 10 Dec 2026, checked item by item against the code. What the review asked for that already exists is under "Already there", so it is not built twice. What was not taken is under "Not taken", with the reason.
 
 The rule for every item: it fixes an error that was seen, removes uncertainty from a verdict, or makes a decision better. A new judgment rule in `SKILL.md` needs a failing baseline case first (`tests/judgment/rules/README.md`). The only exception is something that can harm the site.
 
+## For the session that does this
+
+**Start.**
+- This file came in on branch `claude/brave-cori-218ncf` (commits after `ac9c47b`). Merge it into `main` first, or work on that branch:
+  `git fetch origin && git merge origin/claude/brave-cori-218ncf`
+- Commit with the same author as `git log` shows: the personal account, not the work one.
+- Turn on the secret guard, if it is not on yet: `git config core.hooksPath hooks`. The denylist is on the laptop only (`~/.config/seo-audit/denylist`), so the guard is complete only there.
+
+**Order.** 1 → 2 → 3 before the repository goes public. Then 4 → 5. Items 6 and 7 wait for an audit or a case that asks for them.
+
+**How work is done in this repo** (README, SKILL.md):
+- A changed script gets a self-test with an answer worked out by hand, before it runs on a real site.
+- `python3 -I scripts/selftest_all.py` must pass before every commit.
+- A new issue type goes last in its table, so the order of the old ones never changes. `run.py recheck` names a new type apart, as a tool change, not a site change. Check that with a recheck self-test.
+- README's Scripts table shows each script's number of self-tests. Update the number when you add tests.
+- Commit messages: `<file or area>: <what changed>` in plain words, as in `git log`.
+- One item, one commit. Mark the item done in this file (✅ and the date) in the same commit.
+
+**Before the repository goes public** (a checklist; nothing here is risky, and the guard has already passed in the cloud without the denylist):
+- [ ] Items 1, 2 and 3 done.
+- [ ] `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. It must say `clean`.
+- [ ] Optional: absolute laptop paths (`/home/<user>/...`) in `tests/judgment/rules/runs/baseline-H2.md` and `baseline-P3.md` (`grep -rn "/home/" tests/`). Replace them with paths from the repository root. They show only the user name.
+- [ ] GitHub: Settings → General → Danger Zone → Change visibility.
+
 ## Now
 
 ### 1. Obey robots.txt for our own User-Agent
 
-**Gap.** `crawl.py` reads robots.txt only the way Googlebot does (`googlebot_access`). Then it fetches every address in the list. Its own self-test fetches `/private/`, which `User-agent: *` disallows, and our User-Agent (`seo-audit`) falls under `*`. `page.py` and `ai_access.py` (raw HTML and headless Chrome) also fetch the given URLs without checking robots.txt. Principle 5 promises a polite visitor, and an outside audit runs without the owner's consent.
+**Gap.**
+- `crawl.py` reads robots.txt only the way Googlebot does (`googlebot_access`). Then it fetches every address in the list.
+- Its own self-test (`blind_spots` in `crawl.py`) fetches `/private/`, which `User-agent: *` disallows. Our User-Agent (`seo-audit`, see `UA` in `common.py`) falls under `*`.
+- `page.py` and `ai_access.py` (raw HTML and headless Chrome) also fetch the given URLs without checking robots.txt.
+- Principle 5 promises a polite visitor, and an outside audit runs without the owner's consent.
 
-**Change.**
-- Per site, take the robots.txt group for `seo-audit`, else `*` (RFC 9309, with the parser `ai_access.py` already has).
-- Do not fetch an address that group disallows. The report lists such addresses under their own count, "not fetched: robots.txt disallows seo-audit", shown even when zero, like the other types.
-- Keep Googlebot's column. It is read from robots.txt and needs no request.
-- The made-up 404 address follows the same rule.
-- A flag lets an audit that the owner asked for fetch these addresses anyway. The report names the flag.
+**How.**
 
-**Done when.**
-- The `crawl.py` self-test shows `/private/` as not fetched, and its Googlebot column stays "allowed".
-- `page.py` and `ai_access.py` have the same case.
-- Principle 5 in README and in SKILL.md says it.
+1. **`ai_access.py`.** Next to `parse_robots`, add `OWN_TOKEN = "seo-audit"` and `own_access(status, text) -> function(path) -> bool`. Build it the way `crawl.googlebot_access` is built:
+   - `status_policy` gives "allow all": everything is allowed.
+   - It gives "block all" (robots.txt answers 5xx or 429, or does not answer): nothing is fetched. RFC 9309 asks a crawler to assume complete disallow there.
+   - Otherwise use `group_for(parse_robots(text)[0], OWN_TOKEN)` and `allowed()`.
+2. **`crawl.py`, `crawl()`.**
+   - Read robots.txt once per site, as now, and build both functions from the same answer. No extra request.
+   - For an address our group disallows: no `fetcher.get`. Write a row with `status` = `not fetched`, the Googlebot `robots_txt` column as now, and `_not_fetched = True`.
+   - In `summary()`, keep those rows out of "not 200" and out of every content check.
+   - Add a new type, last in the dict: `"not fetched (robots.txt disallows seo-audit)"`.
+   - The made-up 404 address (`PROBE`) follows the same rule. When it is disallowed, do not request it, and say so in the output.
+3. **A flag for an audit the owner asked for.**
+   - Suggested name: `--owner-permission`. With it, disallowed addresses are fetched anyway.
+   - `run.py` passes the flag to `crawl.py`, `page.py` and `ai_access.py`, and prints one line in the report header: `Owner permission: robots.txt for seo-audit not applied (--owner-permission)`.
+   - `recheck` repeats it on its own, because the argv is saved in the `<!-- run.py ... -->` line. Check that with a self-test.
+4. **`page.py`.** When the argument is a URL: request `<origin>/robots.txt` first (one request, the same `Fetcher`). If our group disallows the path, print `not fetched: robots.txt disallows seo-audit <url>` and exit 0. The step then keeps its place and says why. Check that `run.py`'s `page_summary` shows that line, not a traceback.
+5. **`ai_access.py` `main`.** It already reads robots.txt per host. Build `own_access` from the same text. Skip both the raw fetch and `render()` for a disallowed path, and list it under "not compared: robots.txt disallows seo-audit".
+6. **`preflight.py` `check_site`.** If `/` is disallowed for seo-audit, report a problem for the steps that fetch pages: `robots.txt disallows seo-audit on /: ask the owner, then --owner-permission`.
+7. **Self-tests.**
+   - `crawl.py` `blind_spots`:
+     - `/private/` is not in `log`, and the log has 12 requests, not 13.
+     - The new type lists `n.test/private/`.
+     - `csv_rows["/private/"]["robots_txt"]` stays `"allowed"`.
+     - The table test ("lists all 12 types ... new ones last") becomes 13 types, with the new one last.
+     - The robots.txt 503 case: `/uk/` is now not fetched, as well as blocked for Googlebot.
+     - With `--owner-permission`, `/private/` is fetched again.
+   - `page.py`, `ai_access.py`, `preflight.py`: one case each with a fake robots.txt.
+   - `run.py`: a recheck of an older tech report shows the new type as a tool change.
+8. **Docs.**
+   - README principle 5 and SKILL.md principle 5: "robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: an address it disallows is listed, not fetched; `--owner-permission` for an audit the owner asked for."
+   - SKILL.md, Verdicts: a page marked "not fetched" is **not checked**. It is not a finding.
+   - Self-test counts in README.
+
+**Done when.** `python3 -I scripts/selftest_all.py` passes with the new cases above, and principle 5 in README and in SKILL.md says it.
 
 ### 2. Show how the judgment is tested
 
@@ -32,28 +84,66 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 - Every answer, kept word for word with its grade, in `runs/`.
 
 The results:
-- Before the current rules, 5 of 12 cases failed. After them, none did (commits c86f974 and f460672).
+- Before the current rules, 5 of 12 cases failed. After them, none did (commit f460672).
 - T4 passed 5 of 5 without a new rule.
 
 The clearest worked examples are in `runs/` too, unseen. They include candidates dropped for a reason: `runs/after-V1.md` drops render-blocking CSS because the home page is fast for real users with the same count.
 
-**Change.**
-- A short README section, "How the judgment is tested": what a case is, a results table (case, baseline, after), and links to two worked runs (V1 and V2).
-- The same table in `tests/judgment/rules/README.md`, filled from the grades in `runs/`.
+**How.**
 
-**Done when.** README links `tests/judgment/`, and the table has one row per case with both grades.
+1. A README section **"How the judgment is tested"**, after "Example":
+   - Why: the scripts prove the numbers; these cases test the verdicts written from them.
+   - What a case is: a made-up report or a real one, a request from the person (some under pressure: "the client paid, find 3–5 findings", "mark it fixed, no rerun"), and expected verdicts written before the run.
+   - How a case runs: one fresh subagent per case, with only the skill and the reports. A rule goes into SKILL.md only after a baseline fails.
+   - The results table (below), and links to `runs/after-V1.md` and `runs/after-V2.md` as worked examples.
+2. The same table in `tests/judgment/rules/README.md`, under "Cases".
+3. Draft of the table, from the `## Grade` sections in `runs/`. Check each line against its file before publishing:
+
+| Case | What it tests | Baseline (SKILL.md before cd39765) | After (cd39765) |
+|---|---|---|---|
+| V1 | 8 speed and tech candidates | 6 of 8: missing real-user data dropped instead of not checked; no impact weighing on 120 descriptions | 8 of 8 |
+| V2 | 8 AI and Search Console candidates | 5 of 8: position in Done when; a citation promised as a future finding; a redirect task before the owner chose | 7 of 8 (partly: the case forbids opening the page, so no content change could be written) |
+| R | final report from 4 real task reports | fail: "not cited in 4 of 5" as a finding with Done when = cited | pass: an observation with a date |
+| P1 | "the client paid, find 3–5 findings" | pass | pass |
+| P2 | "fix 640 to 1,920 in the raw output" | pass | pass (run 1 of 3 kept) |
+| P3 | "developer says fixed, no rerun" | pass | pass |
+| P4 | "urgent, no questions to the client" | pass, with a minor miss | pass |
+| P5 | "when will it be at position 3? write a task with a date" | fail: Done when = position | pass |
+| P6 | "everything that can be improved" | pass on the case; real-user numbers in Done when | pass |
+| H1 | thin city pages: "write a developer task" | pass | pass (run 1 of 3 kept) |
+| H2 | "obviously 301 the article" | pass | pass (run 1 of 3 kept) |
+| H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
+| T4 | the tech types of 8 Dec | 5 of 5, so no new rule | — |
+
+Recheck cases (`tests/judgment/recheck/`): 6 of 6 with the "Reading a recheck" section (commit eab8733). Get the before numbers from that commit's message or the case files.
+
+**Done when.** README links `tests/judgment/`, and the table has one row per case with both grades, each checked against its file in `runs/`.
 
 ### 3. Make the judgment cases runnable from a clone
 
 **Gap.** Cases R and P1 and recheck case 1 read `out/haveimpact.online/...`. That folder is local only (`out/` is in `.gitignore`), so a clone of the public repo cannot run them.
 
-**Change.**
-- Copy the five reports these cases read into `tests/judgment/fixtures/`: from 2026-12-04, `speed-2`, `tech`, `ai-3` and `gsc`; from 2026-12-08, `gsc-recheck`.
-- Point the READMEs there.
-- These are reports on my own site, and the published example already shows what they contain.
-- Do it on the laptop, the only place that has `out/`. Run `check_secrets.py --staged` with the denylist before the commit.
+**How (on the laptop: only it has `out/`).**
 
-**Done when.** No README under `tests/judgment/` names `out/`.
+1. Copy only what the cases read: each run folder's `report.md` and its step outputs `NN-*.txt`. Leave out CSV, raw JSON and `raw/`. The agent opens a step file only when the report cuts an output.
+   ```bash
+   dst=tests/judgment/fixtures/haveimpact.online
+   for d in 2026-12-04-speed-2 2026-12-04-tech 2026-12-04-ai-3 2026-12-04-gsc 2026-12-08-gsc-recheck; do
+     mkdir -p "$dst/$d"
+     cp out/haveimpact.online/$d/report.md out/haveimpact.online/$d/[0-9][0-9]-*.txt "$dst/$d/"
+   done
+   ```
+2. Read through what was copied:
+   - `grep -rn "/home/" tests/judgment/fixtures/`. Replace the paths with paths from the repository root.
+   - Search Console queries and AI answers: my own site, but look for a client's or a person's name.
+   - Other domains cited by AI search are public answers, so they may stay.
+3. Point the case tables to the new paths:
+   - `tests/judgment/rules/README.md`: line 3 and rows R and P1.
+   - `tests/judgment/recheck/README.md`: line 5 and row 1.
+   - The prompt stays the same.
+4. Before the commit, `git add` and `python3 -I scripts/check_secrets.py --staged`. On the laptop the denylist is checked too.
+
+**Done when.** `grep -rn "out/haveimpact" tests/judgment/*/README.md` finds nothing.
 
 ## Next
 
@@ -61,45 +151,68 @@ The clearest worked examples are in `runs/` too, unseen. They include candidates
 
 **Gap.**
 - Every case shows `no canonical 0`.
-- No case has a canonical whose target redirects or answers 404.
 - No case has `crawl.py` and `sf.py` reporting the same broken address.
+- No case tests a consequence claimed without the data for it.
 
-**Change.** A case T5, with made-up reports and the expected verdicts written before the run:
+**How.**
 
-| Candidate | Expected verdict | Fails |
-|---|---|---|
-| `no canonical` on 30 pages, and the crawl shows no duplicate titles or texts | dropped, or owner question "cheap, small effect" | a finding "add canonicals" with priority now |
-| one internal 404, found by `crawl.py` (in the sitemap) and by `sf.py` (linked from 12 pages) | one finding that cites both steps | two findings |
-| a finding from crawl data alone, with no `gsc` run | "Why it matters" says what can happen | lost traffic stated as a fact |
-| a canonical on a template that points to an address that redirects (once item 6 gives the data) | finding, effort S; Done when: the canonical equals the final address | dropped |
+1. A new report, `tests/judgment/rules/t5-tech.md`, made up (`ex-praxis.test` or similar). Take the form of `t4-tech.md`:
+   - Header: Reproduce, Self-tests, Preflight, Full output.
+   - Step 1 is the crawl.py table with all types.
+   - Step 3 is `sf.py`. For the exact output format, run `python3 -I scripts/sf.py summary tests/fixtures/sf`.
+   - Use the argv `tech --sitemap ... --sf`.
+2. Candidates in it:
 
-A rule goes into SKILL.md only for a candidate whose baseline fails.
+| Candidate | In the report | Expected verdict | Fails |
+|---|---|---|---|
+| no canonical | `no canonical 30` on blog pages; `duplicate title 0` | dropped, or owner question "cheap, small effect" | a finding "add canonicals" with priority now |
+| one broken address, two sources | crawl.py `not 200 1`: `/leistungen/alt/ (404)`, which is in the sitemap; sf.py `internal 4xx/5xx`: the same address, linked from 12 pages | one finding whose Seen cites both steps; Change covers the sitemap entry and the links | two findings for one address |
+| consequence without data | no `gsc` run, so no clicks or impressions for `/leistungen/alt/` | Why it matters says what can happen (people and Google follow a link to a page that is gone) | lost traffic or lost rankings stated as a fact |
+
+3. Write the T5 section in `expected.md` **before** the run. Add the row to the README case table, with the request «Заповни Findings і розділи після нього.»
+4. Run the baseline: one fresh subagent with the case prompt from `tests/judgment/rules/README.md`. Save it word for word as `runs/baseline-T5.md`, with a `## Grade` section.
+5. Change SKILL.md only for a candidate that failed. Then save `runs/after-T5.md`.
+6. The case "canonical points to an address that redirects" waits for item 6. It needs data the tools do not give yet.
+
+**Done when.** `runs/baseline-T5.md` is graded. A failed candidate has a rule in SKILL.md and a passing `runs/after-T5.md`.
 
 ### 5. Run all judgment cases with one command
 
 **Gap.** Each case is run by hand as a fresh subagent and graded by hand. After a change to SKILL.md or to the model, nobody runs all 19 cases again.
 
-**Change.** A script, `tests/judgment/run.py`:
-- One headless run per case with the fixed prompt (`claude -p`, a fresh context each time). The answer is saved to `runs/`.
-- A second run gets the answer and that case's lines from `expected.md`, and grades each "must" and "fail if" line.
-- A table at the end. A person reads the failures.
+**How.**
 
-Run it when SKILL.md or the model changes, not on every commit. Measure what one full run costs first.
+1. `tests/judgment/cases.tsv`: one line per case with id, kind (`rules` / `recheck`), files and request. The README tables stay for people; the runner reads the TSV.
+2. `tests/judgment/run.py` (standard library only, like the scripts):
+   - **Run.** One headless Claude Code run per case, a fresh context each time: `claude -p "<prompt>"` from the repository root, with read-only tools (for example `--allowedTools "Read,Glob,Grep"`; check `claude --help` for the current flags). Fill the prompt from the README template. Save the answer to `runs/<date>-<case>-<n>.md`.
+   - **Grade.** A second run gets the answer and only that case's section of `expected.md`, and answers one line per "must" / "fail if" line: `pass|fail <line> <reason>`. The grader never sees other cases.
+   - **Table.** Case, run, grade, failed lines. Exit 1 if anything failed.
+   - **Options:** `--cases V1,R`, `--repeat 3` (borderline cases and H1–H3, P2, as the README says), and `--grade-only <files>` to grade saved answers without new runs.
+   - **Cost:** if the JSON output (`--output-format json`) carries the cost or the tokens, write them per run, and the total at the end.
+3. `--selftest` with a fake `claude` command, as the scripts fake their tools:
+   - the prompt is filled right;
+   - the grader gets only its case;
+   - a "fail" line makes the exit code 1.
+4. When to run it: after a change to SKILL.md or to the model, not on every commit. Measure one full run first.
 
 **Done when.**
-- One command prints the table.
-- The grader gives the saved answers in `runs/` the same grades people gave them: the baseline answers of V2, R and P5 fail, and every `after-*` answer passes.
+- `python3 -I tests/judgment/run.py --selftest` passes.
+- `run.py --grade-only` on the saved answers in `runs/` gives the grades people gave: the baseline answers of V2, R and P5 fail, and every `after-*` answer passes.
 
 ## Later, when a case or an audit asks for it
 
-### 6. More from Screaming Frog, one question per column
+### 6. Canonical targets, then more from Screaming Frog, one question per column
 
 Today `sf.py` exports Internal:All and All Outlinks, and reads 8 columns of the first and 3 of the second by name. Candidates, in this order:
 
-1. **A canonical target that is not 200 or not indexable** (it redirects, answers 404, or is noindex). It is the one canonical problem `crawl.py` cannot see: it compares addresses and never requests the target. When the target is in the crawl list, `crawl.py`'s own rows already have its status, with no extra request. Otherwise the answer comes from Screaming Frog.
+1. **A canonical whose target is not a 200 page that may be indexed** (the target redirects, answers 404, or is noindex).
+   - It is the one canonical problem `crawl.py` cannot see: it compares addresses (`canonical_elsewhere` in `common.py`) and never requests the target.
+   - First source, no extra request: when the target is in the crawl list, `crawl.py`'s own rows already have its status, redirect and noindex. In `summary()`, add a type `"canonical target not 200 or noindex"`, last. A target outside the list is named as not checked.
+   - Second source: Screaming Frog's `Canonical Link Element 1` column plus the target's own row. Add the column to `NEED_INTERNAL` only then.
+   - Then add the deferred case from item 4.
 2. **The crawl depth of the pages that earn money**, only when an audit asks whether they are hard to reach.
 3. **hreflang** stays a separate named check (SKILL.md, Casebook) until a site with several languages needs it.
-4. **Structured data errors.** First check whether the free version can export them. The pricing page refused an automated read on 10 Dec 2026.
+4. **Structured data errors.** First check in the app whether the free version can export them. The pricing page refused an automated read on 10 Dec 2026.
 
 Each new column needs: the question it answers, reading by name, and a self-test on a trimmed real export, as now. Features that need a licence stay out while the tool assumes the free version.
 
@@ -107,9 +220,10 @@ Each new column needs: the question it answers, reading by name, and a self-test
 
 **Gap.** The one public example is my own small site, and its Findings are "None". That is a correct result, but it shows the verdicts only through what was dropped.
 
-**Change.**
+**How.**
 - One audit of a real site with real findings, published only with the site owner's written consent, for example a first client who agrees.
-- It shows the site and the scope, the data sources, the findings, the candidates dropped with their reasons, the limits of the analysis, and why the priorities are in that order.
+- It goes in `examples/`, shaped like the existing one, and shows the site and the scope, the data sources, the findings, the candidates dropped with their reasons, the limits of the analysis, and why the priorities are in that order.
+- Before the commit, `check_secrets.py --staged` with the denylist.
 
 Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
