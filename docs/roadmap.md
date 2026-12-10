@@ -22,11 +22,20 @@ The rule for every item: it fixes an error that was seen, removes uncertainty fr
 - A new issue type goes last in its table, so the order of the old ones never changes. `run.py recheck` names a new type apart, as a tool change, not a site change. Check that with a recheck self-test.
 - README's Scripts table shows each script's number of self-tests. Update the number when you add tests.
 - Commit messages: `<file or area>: <what changed>` in plain words, as in `git log`.
-- One item, one commit. Mark the item done in this file (✅ and the date) in the same com**The repository is public (since 10 Dec 2026).** Do this first, before item 1:
+- One item, one commit. Mark the item done in this file (✅ and the date) in the same commit.
+
+**Ask me before:**
+- moving away from "How" in any item, the flag name `--owner-permission` included;
+- publishing the results table of item 2: first check every row against its `## Grade` in `runs/` and show me the differences;
+- committing the copied reports of item 3: show me what the read-through found;
+- a full run of item 5: measure one case first and tell me its cost;
+- a new rule in SKILL.md after item 4: only for a candidate that failed in `baseline-T5`, and show me which one.
+
+**Report.** After each item: what changed, and the output of its "Done when" check. Push after each item.
+
+**The repository is public (since 10 Dec 2026).** Do this first, before item 1:
 - [ ] `python3 -I scripts/check_secrets.py --history` on the laptop, with the denylist. In the cloud it passed only without the denylist. If it finds anything, stop and tell me: it is already in public history, so a key gets revoked and rewriting history is my decision.
 - [ ] Optional: absolute laptop paths (`/home/<user>/...`) in `tests/judgment/rules/runs/baseline-H2.md` and `baseline-P3.md` (`grep -rn "/home/" tests/`). Replace them with paths from the repository root. They show only the user name.
-
-ity.
 
 ## Now
 
