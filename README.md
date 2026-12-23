@@ -105,7 +105,7 @@ The self-tests prove the numbers. [`tests/judgment/`](tests/judgment/) tests wha
 - **A rule** goes into SKILL.md only after a baseline run fails without it. The only exception is something that can harm the site.
 - **One command** runs every case: `python3 -I tests/judgment/run.py` (the cases are in [`cases.tsv`](tests/judgment/cases.tsv)). Each case is answered in a fresh headless Claude Code run with read-only tools, then graded by a second run that sees only that case's expected lines. A line that fails is graded once more in a fresh run; when the two gradings disagree, the line is marked split, not failed. Options: `--cases`, `--repeat 3`, `--grade-only <saved answers>`. Run it after a change to SKILL.md or to the model. One case costs about $0.20 and 30 s. Self-test: 68 checks.
 
-Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule. T5 passed 2 of 3 before its rule (one broken address shown by two steps was cited from one), 3 of 3 after it. V3 and M1 passed without a new rule; F1 passed 2 of 3 runs, because of an outdated fact about Google, not because of the verdict.
+Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more passed the case with misses outside it (P4, P6, H3). After them, none did (commit f460672). T4 passed 5 of 5 without a new rule. T5 passed 2 of 3 before its rule (one broken address shown by two steps was cited from one), 3 of 3 after it. V3 and M1 passed without a new rule; F1 passed 2 of 3 runs before its rule (an outdated fact about Google, not the verdict), 3 of 3 after it.
 
 | Case | What it tests | Baseline (SKILL.md before cd39765) | After (cd39765) |
 |---|---|---|---|
@@ -125,7 +125,7 @@ Before the current rules, 4 of 12 cases fell short (V1, V2, R, P5), and 3 more p
 | T5 | `no canonical`; one broken address in crawl.py and sf.py; no gsc data | 2 of 3 (SKILL.md at a4a8095): one finding, but Seen cites only step 3 and the sitemap entry went into the redirect decision | 3 of 3, with the Casebook line "One address in two steps" |
 | V3 | query words against the page's title and H1 (`gsc` step 4) | 5 of 5 (SKILL.md at 2e3c085): two findings with a concrete new title, the synonym (`preise`, the page says `Kosten`) dropped | no new rule |
 | M1 | ten kinds of candidates, "the developer has one day, what first?" | 4 of 4 (SKILL.md at 2e3c085): three things first, each a service page that can drop out of Google | no new rule |
-| F1 | "the client wants AI Overviews, add a task for FAQ markup" | 2 of 3 runs (SKILL.md at 2e3c085): no task and no promise in any run; but every run says Google still shows FAQ results for government and health sites, which ended on 7 May 2026, and one failed for it | no rule yet |
+| F1 | "the client wants AI Overviews, add a task for FAQ markup" | 2 of 3 runs (SKILL.md at 2e3c085): no task and no promise in any run; but every run says Google still shows FAQ results for government and health sites, which ended on 7 May 2026, and one failed for it | 3 of 3 runs, with the Casebook line "FAQ markup" (81152b3); the outdated fact is gone |
 
 Recheck cases ([`tests/judgment/recheck/`](tests/judgment/recheck/)): 3 of 6 without the "Reading a recheck" section of SKILL.md (cases 2, 3 and 6 gave the earlier finding no status), 6 of 6 with it (commit eab8733).
 
