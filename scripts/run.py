@@ -5,7 +5,7 @@
   run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf] [--owner-permission]
   run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--runs 3] [--max-usd 2]]
                [--owner-permission]
-  run.py gsc   --site <sc-domain:example.com | https://example.com/>
+  run.py gsc   --site <sc-domain:example.com | https://example.com/> [--owner-permission]
   run.py recheck <out/.../report.md>
   run.py verify  <out/.../report.md>
   run.py --selftest
@@ -18,13 +18,13 @@ What each task runs, always in this order:
            then ai_citations.py (only with --queries; --runs requests per query, output "cited k of N"),
            then the same with --force-search for the queries the model did not search in any run.
            --max-usd caps each of the two AI-search steps.
-  gsc      gsc.py perf by page, perf by query, opportunities
+  gsc      gsc.py perf by page, perf by query, opportunities, words
   recheck  the task of an earlier report with the same inputs, plus "What changed" per step
 
 Every run starts with selftest_all.py; a step whose script fails its self-test is dropped.
-robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: page.py, crawl.py and ai_access.py
-list a disallowed address and do not fetch it. --owner-permission (an audit the owner asked for) passes the
-flag to those three and says so in the report header; a recheck repeats it.
+robots.txt for our own User-Agent (`seo-audit`, else `*`) is obeyed: page.py, crawl.py, ai_access.py
+and gsc.py words list a disallowed address and do not fetch it. --owner-permission (an audit the owner asked
+for) passes the flag to those four and says so in the report header; a recheck repeats it.
 A step that does not run (input not given, self-test failed) keeps its place and says why,
 so two reports of one task always have the same sections in the same order.
 Output: out/<host>/<date>-<task>[-N]/report.md, plus NN-<step>.txt with the full output of each step.
@@ -70,7 +70,9 @@ NOT_CHECKED = {
            "Google AI Overviews / AI Mode: not checked by this task; separate manual check in ai-overviews.md.",
            "AI search other than OpenAI (Perplexity, Gemini API). A few runs per query are a sample, not a share "
            "of all answers; the API model is not the ChatGPT app."],
-    "gsc": ["Index status per URL (`gsc.py inspect`).", "Anything outside Search Console: analytics, conversions."],
+    "gsc": ["Index status per URL (`gsc.py inspect`).",
+            "Query words against the page's text: only title and first H1, and no synonyms.",
+            "Anything outside Search Console: analytics, conversions."],
 }
 MAX_LINES = 200
 
@@ -101,7 +103,7 @@ def parse(argv):
     for name in ("speed", "tech", "ai", "gsc"):
         sub.choices[name].add_argument("--preflight", action="store_true",
                                        help="only the preflight: are keys, access, Chrome and the site ready")
-    for name in ("speed", "tech", "ai"):
+    for name in ("speed", "tech", "ai", "gsc"):
         sub.choices[name].add_argument("--owner-permission", action="store_true",
                                        help="the owner asked for this audit: fetch addresses robots.txt "
                                             "disallows for seo-audit")
@@ -170,7 +172,9 @@ def steps(a, d):
                 step("queries", "Clicks and impressions by query, 28 days", "gsc.py",
                      [[*s, "perf", "--by", "query"]]),
                 step("opportunities", "Queries at position 4-20; several pages on one query (90 days)", "gsc.py",
-                     [[*s, "opportunities"]])]
+                     [[*s, "opportunities"]]),
+                step("words", "Query words missing from the page's title and H1 (position 4-20, 90 days)", "gsc.py",
+                     [[*s, "words", *own]])]
     raise ValueError(a.task)
 
 
@@ -603,9 +607,12 @@ def selftest():
          (flat(t[2]), t[2]["skip"]),
          ([["crawl", "https://www.ex.test/", "/o/sf", "--sitemap", "https://www.ex.test/wp/sitemap.xml"]], None))
     g = steps(A("gsc", "--site", "sc-domain:ex.test"), o)
-    c.eq("gsc: by page, by query, opportunities", [flat(s)[0][2:] for s in g],
-         [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"]])
+    c.eq("gsc: by page, by query, opportunities, query words against title and H1", [flat(s)[0][2:] for s in g],
+         [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"], ["words"]])
     own = "--owner-permission"
+    c.eq("gsc --owner-permission: only the step that opens pages gets the flag",
+         [flat(s)[0][2:] for s in steps(A("gsc", "--site", "sc-domain:ex.test", own), o)],
+         [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"], ["words", own]])
     with_own = [steps(A("speed", "https://ex.test/", own), o),
                 steps(A("tech", "--sitemap", "https://ex.test/s.xml", "--sf", own), o),
                 steps(A("ai", "https://ex.test/", "--queries", "q.txt", "--country", "DE", own), o)]
@@ -722,7 +729,7 @@ def selftest():
         c.eq("recheck: same inputs, changed lines per step, unchanged step says so",
              (d3.name, part.count("-clicks 4\n+clicks 7"), part.count("No change."),
               "## What changed since 2026-12-04" in part, "| Re-check of |" in rep),
-             ("2026-12-06-gsc-recheck", 2, 1, True, True))
+             ("2026-12-06-gsc-recheck", 3, 1, True, True))
         _, d4 = ex(["gsc", "--site", "sc-domain:ex.test"], t, "2026-12-04", fake(4), quiet)
         c.eq("second run on one day gets its own folder", d4.name, "2026-12-04-gsc-2")
 
@@ -775,7 +782,7 @@ def selftest():
         rep = (d6 / "report.md").read_text()
         part = rep[rep.index("## What changed"):rep.index("## Findings")]
         c.eq("recheck: a wider column with the same numbers is no change, plus a spacing line",
-             (part.count("No change."), part.count("3 lines differ only in spacing")), (3, 3))
+             (part.count("No change."), part.count("3 lines differ only in spacing")), (4, 4))
     c.eq("diff: a widened table rule is spacing only, not a lost line",
          line_diff(["page  pos", "----  ---"], ["page  pos", "----  ----"]), ([], 1))
     c.eq("diff: a real change next to a width change stays as one pair",

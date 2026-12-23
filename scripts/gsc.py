@@ -4,6 +4,7 @@
   gsc.py --site sc-domain:example.com sites
   gsc.py --site ... perf [--by query|page|query,page|date|country|device] [--days 28] [--page P] [--query Q]
   gsc.py --site ... opportunities [--days 90] [--min-imp 20]
+  gsc.py --site ... words [--days 90] [--min-imp 20] [--owner-permission]
   gsc.py --site ... inspect <url> [...] | --sitemap https://example.com/sitemap.xml
   gsc.py --selftest
 
@@ -21,6 +22,12 @@ opportunities:
                       already relevant, not yet on top; usually the cheapest wins;
   cannibalization   - queries where two or more of your pages each get >= 20 % of impressions:
                       Google is unsure which page answers the query.
+
+words:
+  the same striking-distance pairs (the first 30): which words of the query are not in the page's title and
+  first H1. Opens each page once, one per second; robots.txt for `seo-audit` is obeyed (--owner-permission:
+  an audit the owner asked for). Compounds (Websitekosten), umlauts written ae/oe/ue and other endings
+  (сайт, сайту) count as the same word; synonyms do not. A missing word is a candidate, not a finding.
 """
 import argparse
 import datetime as dt
@@ -35,12 +42,19 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ai_access import own_access, path_of  # noqa: E402
 from common import Checks, Fetcher, key_file  # noqa: E402
+from page import NOSPACE, analyse  # noqa: E402
 
 SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 WM = "https://www.googleapis.com/webmasters/v3"
 INSPECT = "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect"
 DIMS = {"query", "page", "date", "country", "device", "searchAppearance"}
+TOP = 30  # striking-distance pairs shown, and compared with their pages
+# Words that say nothing about the topic, folded like fold(): German, English, Ukrainian.
+STOP = set("""der die das den dem des ein eine einer eines einem einen und oder in im am an auf fuer mit von vom zu
+zum zur bei aus ist sind was wie wo wer wann the a of on for to with is are what how where who and or
+у в і й та з зі на до для як що де це по від чи або""".split())
 
 
 def assertion(sa, now=None):
@@ -137,6 +151,82 @@ def coverage_note(dims, rows, t):
     return ""
 
 
+def fold(text):
+    """Lower case, umlauts as ae/oe/ue, ß as ss, no apostrophes: one spelling for a word and its variants."""
+    return re.sub("['’ʼ`]", "", text.casefold()).translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"}))
+
+
+def same_word(a, b):
+    """Equal, or one stem with another ending: >= 4 common letters and at most 2 more on each side."""
+    if a == b or a.isdigit() or b.isdigit():
+        return a == b
+    n = len(os.path.commonprefix([a, b]))
+    return n >= 4 and len(a) - n <= 2 and len(b) - n <= 2
+
+
+def missing_words(q, text):
+    """Words of the query that the text does not have. None: a script written without spaces, not checked."""
+    if NOSPACE.search(q):
+        return None
+    have = re.findall(r"\w+", fold(text))
+    # "Website Kosten" also answers "websitekosten": neighbouring words joined
+    have += [a + b for a, b in zip(have, have[1:])]
+    asked = re.findall(r"\w+", fold(q))
+    # and "ex agency" is answered by "ExAgency": two neighbouring query words that are one word on the page
+    joined = {w for a, b in zip(asked, asked[1:]) if a + b in have for w in (a, b)}
+    words = [w for w in dict.fromkeys(asked) if w not in STOP and w not in joined]
+    # a word of 5+ letters inside a compound counts ("kosten" in "websitekosten"); a short one would match by chance
+    return [w for w in words if not any(same_word(w, h) or (len(w) >= 5 and w in h) for h in have)]
+
+
+def page_texts(urls, fetcher, owner=False):
+    """{url: {"title", "h1"}} or {url: {"why": reason}}. robots.txt once per site, then each page once."""
+    own, out = {}, {}
+    for u in dict.fromkeys(urls):
+        s = urllib.parse.urlsplit(u)
+        o = f"{s.scheme}://{s.netloc}"
+        if o not in own:
+            st, _, text = (404, "", "") if owner else fetcher.get(o + "/robots.txt")
+            own[o] = own_access(st, text)
+        if not own[o](path_of(u)):
+            out[u] = {"why": "robots.txt disallows seo-audit"}
+            continue
+        st, _, html = fetcher.get(u)
+        if st != 200:
+            out[u] = {"why": f"HTTP {st}" if isinstance(st, int) else st}
+            continue
+        a = analyse(html)
+        out[u] = {"title": a["title"], "h1": next((h[4:] for h in a["headings"] if h.startswith("h1:")), "")}
+    return out
+
+
+def words_report(rows, texts):
+    """The words step as text: pairs with a gap, what those pages say now, pages that could not be read."""
+    if not rows:
+        return "no queries at position 4-20: nothing to compare"
+    out, pages, read = [], [], 0
+    for r in rows:
+        q, u = r["keys"]
+        t = texts[u]
+        if "why" in t:
+            continue
+        read += 1
+        gaps = [missing_words(q, t["title"]), missing_words(q, t["h1"])]
+        if t["h1"] and not any(gaps) and None not in gaps:
+            continue
+        cell = lambda g: "n/a" if g is None else " ".join(g) or "-"  # noqa: E731
+        out.append([q, u, r["impressions"], f"{r['position']:.1f}", cell(gaps[0]), cell(gaps[1]) if t["h1"] else "no H1"])
+        pages.append(u)
+    L = [f"query words missing from title or H1: {len(out)} of {read} query+page pairs"]
+    if out:
+        L += ["candidates, not findings: Google knows synonyms and word forms; read the title and the H1 below first",
+              "", table(["query", "page", "impr", "pos", "not in title", "not in H1"], out), "", "title and H1 now:"]
+        for u in dict.fromkeys(pages):
+            L += [f"  {u}", f"    title: {texts[u]['title'] or '(none)'}", f"    H1:    {texts[u]['h1'] or '(none)'}"]
+    unread = [f"  {u}: {t['why']}" for u, t in texts.items() if "why" in t]
+    return "\n".join(L + (["", f"not read: {len(unread)}", *unread] if unread else []))
+
+
 def clean(state):
     return "-" if not state or state.endswith("_UNSPECIFIED") else state
 
@@ -179,13 +269,23 @@ def cmd_opportunities(api, a):
     print(f"striking distance (position 4-20): {len(s)}")
     if s:
         print(table(["query", "page", "impr", "clicks", "pos"],
-                    [[r["keys"][0], r["keys"][1], r["impressions"], r["clicks"], f"{r['position']:.1f}"] for r in s[:30]]))
+                    [[r["keys"][0], r["keys"][1], r["impressions"], r["clicks"], f"{r['position']:.1f}"] for r in s[:TOP]]))
     cn = cannibalized(rows, a.min_imp)
     print(f"\ncannibalization candidates: {len(cn)}")
     for q, pages in list(cn.items())[:20]:
         print(f"  {q}")
         for p, imp, pos in pages:
             print(f"    {imp:>6} impr  pos {pos:<5} {p}")
+
+
+def cmd_words(api, a):
+    start, end = date_range(a.days)
+    rows = query(api, a.site, {"startDate": start, "endDate": end, "dimensions": ["query", "page"], "rowLimit": 25000})
+    s = striking(rows, a.min_imp)
+    print(f"{a.site}, {start} .. {end}, position 4-20, min impressions {a.min_imp}: {len(s)} query+page pairs"
+          + (f", the first {TOP} compared" if len(s) > TOP else ""))
+    texts = page_texts([r["keys"][1] for r in s[:TOP]], Fetcher(delay=1.0), a.owner_permission)
+    print(words_report(s[:TOP], texts))
 
 
 def cmd_inspect(api, a):
@@ -229,6 +329,66 @@ def selftest():
          "impressions in rows: 39, total 32 (one search showing several of your pages counts once per page)")
     c.eq("note: by query, hidden rare queries", coverage_note(["query"], rr[:1], {"impressions": 32}),
          "impressions in rows: 23 of 32 (Google hides rare queries)")
+    c.eq("words: a plain gap; words like was, eine, in, für do not count; a repeated word once",
+         [missing_words(*x) for x in (("wordpress wartung kosten", "WordPress Wartung | Agentur"),
+                                      ("was kostet eine website", "Kosten für Ihre Website"),
+                                      ("preise preise", "Kontakt"))],
+         [["kosten"], [], ["preise"]])
+    c.eq("words: a name written as one word on the page (ex agency, ExAgency)",
+         [missing_words(*x) for x in (("ex agency", "Webdesign | ExAgency"), ("ex agency kosten", "ExAgency"))],
+         [[], ["kosten"]])
+    c.eq("words: a number counts only as itself", missing_words("kosten 2026", "Kosten 2025"), ["2026"])
+    c.eq("words: German compounds both ways, umlauts written ae/oe/ue",
+         [missing_words(*x) for x in (("website kosten", "Websitekosten im Überblick"),
+                                      ("websitekosten berechnen", "Website Kosten"),
+                                      ("übersetzer münchen", "Uebersetzer in Muenchen"))],
+         [[], ["berechnen"], []])
+    c.eq("words: another ending is the same word (сайту, сайт), another word is not (kontakt, Kontext)",
+         [missing_words(*x) for x in (("прискорення сайту", "Швидкий сайт"), ("kontakt", "Kontext"))],
+         [["прискорення"], ["kontakt"]])
+    c.eq("words: a short word only as a word of its own", [missing_words("seo", x) for x in ("SEO-Agentur", "Museo")],
+         [[], ["seo"]])
+    c.eq("words: Chinese is not split into words, so not checked", missing_words("网站 速度", "网站"), None)
+
+    w, log = "https://w.test", []
+    html = lambda title, h1: f"<html><head><title>{title}</title></head><body>{h1}</body></html>"  # noqa: E731
+    site = {"/robots.txt": "User-agent: *\nDisallow: /intern/\n",
+            "/wartung/": html("Wartung für WordPress", "<h1>Wartung ohne Stress</h1>"),
+            "/": html("Webdesign in Mannheim", "<h1>Webdesign aus Mannheim</h1>"),
+            "/intern/": html("x", ""), "/ohne/": html("Preise", "")}
+
+    class Site:
+        def get(self, url):
+            log.append(url[len(w):])
+            return (200, url, site[url[len(w):]]) if url[len(w):] in site else (404, url, "")
+    pairs = [R("wartung kosten", w + "/wartung/", 400, 8.4), R("wordpress wartung", w + "/wartung/", 300, 12.7),
+             R("webdesign mannheim", w + "/", 200, 18.2), R("altes angebot", w + "/alt/", 100, 9.0),
+             R("login hilfe", w + "/intern/", 50, 5.0), R("preise", w + "/ohne/", 40, 6.0)]
+    texts = page_texts([r["keys"][1] for r in pairs], Site())
+    c.eq("words: robots.txt first, each page once, the disallowed one not requested",
+         log, ["/robots.txt", "/wartung/", "/", "/alt/", "/ohne/"])
+    # by hand: 4 pairs read; "wartung kosten" lacks kosten twice, "wordpress wartung" lacks wordpress in the H1,
+    # "webdesign mannheim" lacks nothing, "preise" is in the title and the page has no H1
+    c.eq("words: the report lists only pairs with a gap, then what these pages say, then what was not read",
+         words_report(pairs, texts).splitlines(),
+         ["query words missing from title or H1: 3 of 4 query+page pairs",
+          "candidates, not findings: Google knows synonyms and word forms; read the title and the H1 below first",
+          "",
+          "query                                 page  impr   pos  not in title  not in H1",
+          "-----------------  -----------------------  ----  ----  ------------  ---------",
+          "wartung kosten     https://w.test/wartung/   400   8.4        kosten     kosten",
+          "wordpress wartung  https://w.test/wartung/   300  12.7             -  wordpress",
+          "preise                https://w.test/ohne/    40   6.0             -      no H1",
+          "",
+          "title and H1 now:",
+          "  https://w.test/wartung/", "    title: Wartung für WordPress", "    H1:    Wartung ohne Stress",
+          "  https://w.test/ohne/", "    title: Preise", "    H1:    (none)",
+          "",
+          "not read: 2",
+          "  https://w.test/alt/: HTTP 404", "  https://w.test/intern/: robots.txt disallows seo-audit"])
+    c.eq("words: --owner-permission reads the disallowed page, without robots.txt",
+         (page_texts([w + "/intern/"], Site(), owner=True)[w + "/intern/"]["title"], log[5:]), ("x", ["/intern/"]))
+    c.eq("words: nothing at position 4-20", words_report([], {}), "no queries at position 4-20: nothing to compare")
     c.eq("clean unspecified states", [clean("ROBOTS_TXT_STATE_UNSPECIFIED"), clean(None), clean("ALLOWED")], ["-", "-", "ALLOWED"])
     try:
         import jwt
@@ -258,9 +418,11 @@ def main():
     pf.add_argument("--days", type=int, default=28)
     pf.add_argument("--page"), pf.add_argument("--query")
     pf.add_argument("--limit", type=int, default=50)
-    po = sub.add_parser("opportunities")
-    po.add_argument("--days", type=int, default=90)
-    po.add_argument("--min-imp", type=int, default=20)
+    for name in ("opportunities", "words"):
+        po = sub.add_parser(name)
+        po.add_argument("--days", type=int, default=90)
+        po.add_argument("--min-imp", type=int, default=20)
+    po.add_argument("--owner-permission", action="store_true")
     pi = sub.add_parser("inspect")
     pi.add_argument("urls", nargs="*")
     pi.add_argument("--sitemap")
@@ -270,7 +432,7 @@ def main():
         print(table(["property", "permission"], [[s["siteUrl"], s["permissionLevel"]]
                                                  for s in api.call(f"{WM}/sites").get("siteEntry", [])]))
     else:
-        {"perf": cmd_perf, "opportunities": cmd_opportunities, "inspect": cmd_inspect}[a.cmd](api, a)
+        {"perf": cmd_perf, "opportunities": cmd_opportunities, "words": cmd_words, "inspect": cmd_inspect}[a.cmd](api, a)
 
 
 if __name__ == "__main__":

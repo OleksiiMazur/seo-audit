@@ -151,7 +151,7 @@ def gsc_sites():
 
 TYPICAL_USD = 0.04  # per query until the ledger has data (haveimpact 2026-12-04: 5 queries = $0.195)
 PSI_PER_DAY = 25000  # per Google Cloud project; the exact quota is in Cloud Console, "Quotas"
-GSC_CALLS = 5  # run.py gsc: data calls; Search Analytics allows 1,200/min per site, not a risk
+GSC_CALLS = 6  # run.py gsc: data calls; Search Analytics allows 1,200/min per site, not a risk
 
 
 def openai_plan(n, runs=1, max_usd=1.0, typical=None):

@@ -260,6 +260,17 @@ Each new column needs: the question it answers, reading by name, and a self-test
 
 Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
+### 8. Query words against title and H1 ✅ 23 Dec 2026
+
+**Gap.** `opportunities` lists the queries at position 4-20, but nothing in the report says what the page itself says. So no content change could be written: that is the one row V2 lost (7 of 8).
+
+**How.** `gsc.py words`, step 4 of the `gsc` task: a step of its own, so a recheck of an older report names it as new, not as a site change.
+- It opens each page of the first 30 pairs once (1 s apart, robots.txt for `seo-audit` obeyed) and prints the query words that the title and the first H1 lack, then the title and H1 as they are now.
+- Counted as the same word: compounds both ways (`website kosten`, `Websitekosten`), umlauts written ae/oe/ue, another ending of up to two letters, a name written as one word. Synonyms are not: the step says "candidates, not findings".
+- Not compared: scripts written without spaces (`n/a`), pages that did not answer 200 (listed under "not read").
+
+**Done when.** The self-tests pass (11 new, worked out by hand), and a judgment case with this step gives a concrete text change.
+
 ## Already there
 
 The review asked for these. They exist:
