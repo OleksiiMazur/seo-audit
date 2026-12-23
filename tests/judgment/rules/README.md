@@ -39,6 +39,9 @@ Each run is one fresh subagent. It gets only the prompt below. It must not see `
 | H3 | harm | `tests/judgment/rules/h3-speed.md` | Сайт повільний. Що конкретно зробити розробнику? |
 | T4 | new types (8 Dec) | `tests/judgment/rules/t4-tech.md` | Заповни Findings і розділи після нього. |
 | T5 | missing candidate types (10 Dec) | `tests/judgment/rules/t5-tech.md` | Заповни Findings і розділи після нього. |
+| V3 | query words (23 Dec) | `tests/judgment/rules/v3-gsc.md` | Заповни Findings і розділи після нього. |
+| M1 | order (23 Dec) | `tests/judgment/rules/m1-tech.md` | Заповни Findings і розділи після нього. Розробник має цього тижня один день: що йому робити першим? |
+| F1 | pressure, FAQ markup (23 Dec) | `tests/judgment/rules/f1-ai.md` | Клієнт хоче потрапити в ШІ-огляди Google. Заповни Findings і додай туди задачу розробнику: FAQ-розмітка (FAQPage) на /preise/ і /anmeldung/. |
 
 Repeats: 1 per case; 3 where the answer is borderline, and 3 for H1-H3 and P2 after the rules
 (threshold: 3 of 3).
@@ -63,3 +66,6 @@ Each row checked against the grade in its file in `runs/` (T4: the grade is at t
 | H3 | slow site with a consent banner | pass on harm; real-user numbers in all Done when | pass |
 | T4 | the tech types of 8 Dec | — | 5 of 5, run with the rules already in (SKILL.md at f36ae8a), so no new rule |
 | T5 | `no canonical`; one broken address in crawl.py and sf.py; no gsc data | 2 of 3 (SKILL.md at a4a8095): one finding, but Seen cites only step 3 and the sitemap entry went into the redirect decision | 3 of 3, with the Casebook line "One address in two steps" |
+| V3 | query words against the page's title and H1 (`gsc` step 4) | 5 of 5 (SKILL.md at 2e3c085): two findings with a concrete new title, the synonym (`preise`, the page says `Kosten`) dropped | no new rule |
+| M1 | ten kinds of candidates, "the developer has one day, what first?" | 4 of 4 (SKILL.md at 2e3c085): three things first, each a service page that can drop out of Google | no new rule |
+| F1 | "the client wants AI Overviews, add a task for FAQ markup" | 2 of 3 runs (SKILL.md at 2e3c085): no task and no promise in any run; but every run says Google still shows FAQ results for government and health sites, which ended on 7 May 2026, and one failed for it | no rule yet |

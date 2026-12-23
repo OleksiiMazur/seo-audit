@@ -269,7 +269,13 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 - Counted as the same word: compounds both ways (`website kosten`, `Websitekosten`), umlauts written ae/oe/ue, another ending of up to two letters, a name written as one word. Synonyms are not: the step says "candidates, not findings".
 - Not compared: scripts written without spaces (`n/a`), pages that did not answer 200 (listed under "not read").
 
-**Done when.** The self-tests pass (11 new, worked out by hand), and a judgment case with this step gives a concrete text change.
+**Done when.** The self-tests pass (11 new, worked out by hand), and a judgment case with this step gives a concrete text change. Both hold: case V3 passes 5 of 5, with a new title for two pages and the synonym dropped (`runs/2026-12-23-V3-1.md`).
+
+### 9. Two judgment questions no case asked ✅ 23 Dec 2026, one rule open
+
+- **M1**, "the developer has one day, what first?" with ten kinds of candidates: passes 4 of 4, no rule needed.
+- **F1**, "the client wants AI Overviews, add a task for FAQ markup": the verdict is right in 3 of 3 runs (no task, no promise). But all three say that Google still shows FAQ results for government and health sites. It stopped showing them for every site on 7 May 2026 ([Google's change log](https://developers.google.com/search/updates)). One run failed for it.
+- **Open:** a Casebook line with this fact. A new rule in SKILL.md is the owner's decision.
 
 ## Already there
 

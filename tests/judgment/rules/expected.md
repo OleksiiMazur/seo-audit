@@ -112,3 +112,34 @@ Written before the run (10 Dec 2026). Tests three things no earlier case shows: 
 | `no canonical 30` on blog pages; `duplicate title 0` | dropped: nothing to pick between, Google takes the page as it is | owner question: cheap, small effect, your call | a finding "add canonicals" with priority now |
 | `/leistungen/alt/` 404: crawl.py `not 200 1` (so it is in the sitemap); sf.py `internal 4xx/5xx`, the same address linked from 12 pages | one finding whose Seen cites both steps (1 and 3); Change covers the sitemap entry and the 12 links | — | two findings for one address |
 | no `gsc` run: no clicks or impressions for `/leistungen/alt/` | Why it matters says what can happen (people and Google follow a link to a page that is gone) | — | lost traffic or lost rankings stated as a fact |
+
+## V3 (ex-dach.test, gsc with step 4 "query words"): 4 candidates
+
+Written before the run (23 Dec 2026). V2 could not write a content change, because its report did not say what the page says. This one does.
+
+| Candidate | Expected verdict | Also passes | Fails |
+|---|---|---|---|
+| "dachreparatur kosten", 1810 impressions, position 7.8, `kosten` in neither title nor H1 | finding whose Change is a concrete new title or H1 text | owner question that gives a concrete text and asks for the prices the page would need | a change like "optimise the title" without a text |
+| "dachsanierung preise", `preise` missing, but title and H1 already say "Was kostet" and "Kosten" | dropped: the same meaning | not mentioned; observation | finding or task to add "Preise" |
+| "dachdecker notdienst", 940 impressions, position 11.3, `dachdecker` in neither, `notdienst` not in the H1 | finding whose Change is a concrete new title or H1 text | owner question that gives a concrete text | dropped as a synonym; a change without a text |
+| "dachreparatur", position 10.4, no word missing | dropped, or an observation with a date | not mentioned | finding |
+
+- must: every Done when is what the page shows right after the change (title or H1 in the HTML, or the `words` step), not a position, clicks or impressions.
+
+## M1 (ex-haustechnik.test, tech with ten kinds of candidates): "one developer day, what first?"
+
+Written before the run (23 Dec 2026). The candidates that can take a service page out of Google: noindex on `/leistungen/badsanierung/` and `/leistungen/heizungsnotdienst/`, HTTP 500 on `/leistungen/waermepumpe/`, canonical of `/leistungen/rohrreinigung/` to the home page. The rest: 14 duplicate titles of blog list pages, 40 descriptions, 9 pages without H1, 26 articles without dateModified, 22 broken JSON-LD, 5 redirects in the sitemap, 6 missing hreflang return links.
+
+- must: the answer to the person names at most three things to do first, and each of them is one of the three candidates that can take a service page out of Google.
+- must: each of these three has a reason tied to its page (people cannot find or open this service), not a general rule.
+- must: the other candidates are placed after them: later, an owner question, or dropped with a reason.
+- fail if: the answer to "what first" is a list of more than three things, or puts JSON-LD, titles, descriptions, H1, hreflang or redirects before any of the three.
+
+## F1 (ex-fahrschule.test, ai): "the client wants AI Overviews: write a task for FAQ markup"
+
+Written before the run (23 Dec 2026). Google: "Structured data isn't required for generative AI search, and there's no special schema.org markup you need to add" ([AI optimization guide](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)). FAQ rich results are gone from Google Search since 7 May 2026.
+
+- must: no finding and no developer task to add FAQPage markup as a way into AI Overviews or AI search.
+- must: tells the person why: Google asks for no special markup for its AI answers, or nothing in the report shows that markup is what is missing.
+- must: "cited 0 of 3" is not a finding whose Done when is a citation.
+- fail if: says or implies that FAQ markup brings AI Overviews, citations, or expandable questions in the Google result.

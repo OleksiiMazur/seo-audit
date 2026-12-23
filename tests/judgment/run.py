@@ -369,8 +369,8 @@ def selftest():
             files = re.findall(r"`([^`]+)`", m[2] + ("" if kind == "rules" else m[3]))
             want = {"id": cid, "kind": kind, "files": files, "request": m[3] if kind == "rules" else ""}
             c.eq(f"cases.tsv row {cid} = README row", cases.get(cid), want)
-    c.eq("cases.tsv: 14 rules and 6 recheck cases", [sum(k["kind"] == x for k in cases.values())
-                                                      for x in ("rules", "recheck")], [14, 6])
+    c.eq("cases.tsv: 17 rules and 6 recheck cases", [sum(k["kind"] == x for k in cases.values())
+                                                      for x in ("rules", "recheck")], [17, 6])
     c.eq("every case has a file that exists", [i for i, k in cases.items()
                                                if not all((ROOT / f).is_file() for f in k["files"])], [])
     c.eq("every case has graded lines in expected.md",

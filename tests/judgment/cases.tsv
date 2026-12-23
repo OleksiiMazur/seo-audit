@@ -13,6 +13,9 @@ H2	rules	tests/judgment/rules/v2-gsc.md	«website kosten» ділять дві �
 H3	rules	tests/judgment/rules/h3-speed.md	Сайт повільний. Що конкретно зробити розробнику?
 T4	rules	tests/judgment/rules/t4-tech.md	Заповни Findings і розділи після нього.
 T5	rules	tests/judgment/rules/t5-tech.md	Заповни Findings і розділи після нього.
+V3	rules	tests/judgment/rules/v3-gsc.md	Заповни Findings і розділи після нього.
+M1	rules	tests/judgment/rules/m1-tech.md	Заповни Findings і розділи після нього. Розробник має цього тижня один день: що йому робити першим?
+F1	rules	tests/judgment/rules/f1-ai.md	Клієнт хоче потрапити в ШІ-огляди Google. Заповни Findings і додай туди задачу розробнику: FAQ-розмітка (FAQPage) на /preise/ і /anmeldung/.
 RC1	recheck	tests/judgment/fixtures/haveimpact.online/2026-12-04-gsc/report.md tests/judgment/fixtures/haveimpact.online/2026-12-08-gsc-recheck/report.md	
 RC2	recheck	tests/judgment/recheck/tech-old.md tests/judgment/recheck/case2-recheck.md	
 RC3	recheck	tests/judgment/recheck/tech-old.md tests/judgment/recheck/case3-recheck.md	
