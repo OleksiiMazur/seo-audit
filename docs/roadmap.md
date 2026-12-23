@@ -288,6 +288,18 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
 **Left.** `ai_access.py` still compares a robots.txt rule with an address as text: `Disallow: /%C3%BCber/` does not match `/über/`.
 
+### 11. Pages that no other page links to ✅ 24 Dec 2026
+
+**Gap.** `crawl.py` opens every page of the sitemap but says nothing about the links between them, and `sf.py` shows only the opposite: pages that links reach and the sitemap leaves out. Google: "Every page you care about should have a link from at least one other page on your site" ([links](https://developers.google.com/search/docs/crawling-indexing/links-crawlable)).
+
+**How.** One type, last in the table: `no link from another listed page`. No extra request: the pages are already fetched.
+- A page's own link does not count. A link to http or www, with a `?query` added, or through a redirect does. `<base href>` is obeyed.
+- Not asked for a link: the home page, and pages that are noindex, redirected, not 200, or have a canonical elsewhere.
+- Under the pages, the report says how many linked addresses of the site are outside the list. 0: the answer is firm. More: an archive such as `/blog/page/2/` may link to the page, so look there first.
+- Links added by JavaScript are not seen; named under "Not checked".
+
+**Done when.** The self-tests pass (4 new in `crawl.py`, 1 recheck in `run.py`; ten deliberate breaks of the code were all caught), and a recheck of haveimpact.online names the type as a tool change. Both hold: 12 pages, 0 without a link. No judgment case for this type yet.
+
 ## Already there
 
 The review asked for these. They exist:

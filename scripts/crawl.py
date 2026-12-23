@@ -17,6 +17,8 @@ Words are `n/a` for text written mostly without spaces (Chinese, Japanese, Thai)
 hreflang is read from the HTML only (not from HTTP headers or the sitemap) and checked between the crawled
 pages, with no extra request: the pages must link back, name themselves, and point to a 200 page that may be
 indexed. A target outside the list is named as not checked.
+Links between the crawled pages are counted the same way: a page that no other listed page links to is named,
+with the number of linked addresses outside the list, whose own links are not seen. Only <a href> in the HTML.
 The summary lists candidates, not verdicts: check each one by opening the page.
 """
 import gzip
@@ -28,7 +30,7 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ai_access import allowed, group_for, own_access, parse_robots, path_of, status_policy  # noqa: E402
@@ -36,10 +38,14 @@ from common import Checks, Fetcher, address, canonical_elsewhere  # noqa: E402
 from page import analyse  # noqa: E402
 
 NOT_FETCHED = "not fetched (robots.txt disallows seo-audit)"
+NO_LINK = "no link from another listed page"
 PROBE = "/seo-audit-no-such-page-404/"  # fixed, so a recheck asks for the same address
 SOFT404 = re.compile(r"\b404\b|not found|nicht gefunden|не знайдено", re.I)
 # X-Robots-Tag directives that carry a value after a colon (not a bot name)
 VALUE_DIRECTIVES = {"max-snippet", "max-image-preview", "max-video-preview", "unavailable_after"}
+
+BASE = re.compile(r"""<base\s[^>]*?href\s*=\s*["']?([^"'\s>]+)""", re.I)
+PAGE_FILES = {"html", "htm", "shtml", "xhtml", "php", "asp", "aspx", "jsp", "cfm"}  # any other ending is a file
 
 ARTICLE = {"Article", "BlogPosting", "NewsArticle", "TechArticle"}
 FIELDS = ["url", "status", "final_url", "canonical", "canonical_elsewhere", "robots", "title", "title_len",
@@ -113,6 +119,29 @@ def noindex_for_google(value, header=False):
     return False
 
 
+def page_links(at, html, links):
+    """The absolute http(s) addresses a page links to, without #fragments. <base href> is obeyed; a broken
+    address is skipped."""
+    base = BASE.search(html)
+    at = urljoin(at, htmllib.unescape(base[1])) if base else at
+    out = []
+    for href in (x["href"].strip() for x in links):
+        try:
+            u = urldefrag(urljoin(at, href))[0]
+            if href and href[0] != "#" and urlsplit(u).scheme in ("http", "https"):
+                address(u)  # raises on an address that cannot be read
+                out.append(u)
+        except ValueError:
+            continue
+    return out
+
+
+def is_page(url):
+    """A web page by its ending, not a file such as .pdf or .jpg."""
+    ending = re.search(r"\.(\w{1,5})$", urlsplit(url).path)
+    return not ending or ending[1].lower() in PAGE_FILES
+
+
 def row(url, status, final, html, headers=None, hops=None):
     hops = hops or []
     xr = (headers or {}).get("x-robots-tag", [])
@@ -142,6 +171,7 @@ def row(url, status, final, html, headers=None, hops=None):
         "date_published": pub, "date_modified": mod,
         "hreflang": "|".join(code for code, _ in a["_hreflang"]),
         "_hreflang": [(code, urljoin(final or url, to)) for code, to in a["_hreflang"]],
+        "_links": page_links(final or url, html, a["_links"]),
     })
     return r
 
@@ -183,6 +213,33 @@ def hreflang_issues(rows):
         ("hreflang: target not 200 or noindex", bad), ("hreflang: target not checked", unknown))}
 
 
+def place(url):
+    """An address for the link check: a link to http instead of https, or to www, still leads to the page."""
+    _, host, path, query = address(url)
+    return host.removeprefix("www."), path, query
+
+
+def unlinked(rows):
+    """(pages that no other listed page links to, linked page addresses of the site outside the list), from the
+    rows alone. Not asked for a link: the home page, and pages that Google is not meant to list anyway (noindex,
+    redirected, canonical elsewhere, not 200)."""
+    ok = [r for r in rows if r["status"] == 200]
+    leads = {place(r["url"]): place(r.get("final_url") or r["url"]) for r in rows}
+    listed, linked, outside = set(leads) | set(leads.values()), set(), {}
+    for r in ok:
+        me = place(r.get("final_url") or r["url"])
+        for u in r.get("_links", []):
+            to = place(u)
+            plain = (*to[:2], "")  # a link with a ?query added counts for the page without it too
+            linked |= {x for x in (leads.get(to, to), leads.get(plain, plain)) if x != me}
+            if to[0] == me[0] and is_page(u) and not {to, plain} & listed:
+                outside.setdefault(to, u)
+    home = lambda p: not p[2] and re.fullmatch(r"(/index\.\w+)?", p[1])  # noqa: E731
+    pages = [r["url"] for r in ok if not (r.get("final_url") or r.get("_noindex") or r.get("canonical_elsewhere"))
+             and not home(place(r["url"])) and place(r["url"]) not in linked]
+    return (pages if len(ok) > 1 else []), list(outside.values())
+
+
 def summary(rows, every=False, site=None):
     """{issue: [urls]} for the report. Only pages that answered 200 are judged on content.
     site: what crawl() learned about the site as a whole (the made-up address).
@@ -210,6 +267,7 @@ def summary(rows, every=False, site=None):
                                   for r in rows if r.get("robots_txt", "").startswith("blocked")],
         NOT_FETCHED: [r["url"] for r in rows if r.get("_not_fetched")],
         **hreflang_issues(rows),
+        NO_LINK: unlinked(rows)[0],
     }
     return issues if every else {k: v for k, v in issues.items() if v}
 
@@ -298,13 +356,14 @@ def selftest():
     c.eq("self canonical is not 'elsewhere'", rows[0]["canonical_elsewhere"], False)
     s = summary(rows)
     c.eq("issues found", sorted(s), sorted(["not 200", "noindex", "canonical points elsewhere", "duplicate title",
-                                           "no meta description", "h1 count is not 1", "article without dateModified"]))
+                                           "no meta description", "h1 count is not 1", "article without dateModified",
+                                           "no link from another listed page"]))
     c.eq("not 200 has status", s["not 200"], ["https://e.test/gone/ (404)"])
     c.eq("h1 count shown", s["h1 count is not 1"], ["https://e.test/b/ (2)"])
     c.eq("article without dateModified", s["article without dateModified"], ["https://e.test/a/?x=1&y=2"])
     every = summary(rows, every=True)
-    c.eq("every=True: all 17 issue types, the empty ones as []",
-         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (17, True, []))
+    c.eq("every=True: all 18 issue types, the empty ones as []",
+         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (18, True, []))
     import contextlib
     import io
     site["https://e.test/empty.xml"] = "<urlset></urlset>"
@@ -316,6 +375,7 @@ def selftest():
           "0 pages from the sitemap: no <loc> in it" in buf.getvalue()), ([1, 1], True, True))
     blind_spots(c)
     language_versions(c)
+    links_between(c)
     return c.done()
 
 
@@ -419,11 +479,12 @@ def blind_spots(c):
     site["/robots.txt"] = robots
     with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
         main(["--sitemap", n + "/sitemap.xml.gz", str(Path(tmp) / "c.csv")], f)
-    table = [m[1] for m in (re.match(r"  (\S.*?)\s+\d+$", x) for x in buf.getvalue().splitlines()) if m][:17]
-    c.eq("the count table lists all 17 types, old ones first in the old order, new ones last",
-         table[-8:], ["broken JSON-LD", "soft 404", "blocked by robots.txt", NOT_FETCHED,
+    table = [m[1] for m in (re.match(r"  (\S.*?)\s+\d+$", x) for x in buf.getvalue().splitlines()) if m][:18]
+    c.eq("the count table lists all 18 types, old ones first in the old order, new ones last",
+         table[-9:], ["broken JSON-LD", "soft 404", "blocked by robots.txt", NOT_FETCHED,
                       "hreflang: no return link", "hreflang: page not in its own set",
-                      "hreflang: target not 200 or noindex", "hreflang: target not checked"])
+                      "hreflang: target not 200 or noindex", "hreflang: target not checked",
+                      "no link from another listed page"])
 
 
 def language_versions(c):
@@ -479,6 +540,58 @@ def language_versions(c):
     c.eq("hreflang: no extra request (robots.txt, 10 pages, the made-up address)", len(log), 12)
 
 
+def links_between(c):
+    """Pages that no other listed page links to; every link below is counted by hand."""
+    import contextlib
+    import io
+    h = "https://l.test"
+    a = lambda *to: "".join(f'<a href="{x}">x</a>' for x in to)  # noqa: E731
+    page = lambda body, head="": f"<html><head><title>T</title>{head}</head><body><h1>x</h1>{body}</body></html>"  # noqa: E731
+    # path -> (status, body, hops, final path)
+    site = {
+        "/robots.txt": (404, "", [], None),
+        "/": (200, page(a("/a/", "b", "http://www.l.test/c/", "/ads/?utm_source=nav", "/moved/", "#top", "mailto:x@l.test",
+                          "http://[bad", "/blog/page/2/", "/price.pdf", "https://other.test/")), [], None),
+        "/a/": (200, page(a("/", "/a/")), [], None),
+        "/b": (200, page(a("d/"), '<base href="https://l.test/deep/">'), [], None),  # d/ is /deep/d/, not /d/
+        "/c/": (200, page(a("/%C3%BCber/", "/blog/page/2/")), [], None),
+        "/ads/": (200, page(""), [], None),
+        "/deep/d/": (200, page(""), [], None),
+        "/moved/": (200, page(""), [301], "/new/"),
+        "/new/": (200, page(""), [], None),  # linked only through /moved/, which redirects to it
+        "/über/": (200, page(""), [], None),
+        "/alone/": (200, page(a("/alone/", "#x", "/a/")), [], None),  # only its own link
+        "/hidden/": (200, page("", '<meta name="robots" content="noindex">'), [], None),
+        "/copy/": (200, page("", '<link rel="canonical" href="/a/">'), [], None),
+        "/gone/": (404, "", [], None),
+    }
+
+    class Fake:
+        last_headers, last_hops = {}, []
+
+        def get(self, url):
+            st, body, self.last_hops, final = site.get(url[len(h):], (404, "", [], None))
+            return st, h + final if final else url, body
+
+    def run(paths):
+        with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
+            main(["--urls", str(write_list(Path(tmp), [h + x for x in paths])), str(Path(tmp) / "c.csv")], Fake())
+        return buf.getvalue()
+    block = lambda out: out.split("\nno link from another listed page: ")[1].split("\n\n")[0].splitlines()  # noqa: E731
+    pages = [x for x in site if x != "/robots.txt"]
+    c.eq("no link: only /alone/. Its own link does not count; http, www, a ?query, a redirect, <base> and letters do; "
+         "the home page and pages that are noindex, redirected, a copy or not 200 are not asked for a link",
+         block(run(pages))[:2], ["1", f"  {h}/alone/"])
+    c.eq("no link: how many linked addresses of the site are outside the list (a file and another site do not count)",
+         block(run(pages))[2:], [f"  linked addresses outside the list, whose own links are not seen: 1 ({h}/blog/page/2/)"])
+    site["/"] = (200, page(a("/a/")), [], None)
+    c.eq("no link: every linked address is in the list -> 0 outside, so the answer is firm",
+         block(run(["/", "/a/", "/alone/"])), ["1", f"  {h}/alone/",
+                                               "  linked addresses outside the list, whose own links are not seen: 0"])
+    c.eq("no link: a list of one page has no other page to link from -> not a candidate",
+         "  no link from another listed page 0" in run(["/a/"]), True)
+
+
 def write_list(d, urls):
     f = d / "urls.txt"
     f.write_text("\n".join(urls) + "\n", encoding="utf-8")
@@ -510,6 +623,10 @@ def main(a, fetcher=None):
             print(f"  {x}")
         if len(items) > 10:
             print(f"  ... {len(items) - 10} more in {out}")
+        if issue == NO_LINK:
+            more = unlinked(rows)[1]
+            print(f"  linked addresses outside the list, whose own links are not seen: {len(more)}"
+                  + (f" ({more[0]}{', ...' if len(more) > 1 else ''})" if more else ""))
     for u, st, _, _ in site["probes"]:
         if st == "not fetched":
             print(f"\nmade-up address not requested (robots.txt disallows seo-audit): {u}")

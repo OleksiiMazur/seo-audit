@@ -62,6 +62,8 @@ NOT_CHECKED = {
              "Links by destination (`links.py`): needs a Screaming Frog export.",
              "hreflang in HTTP headers or in the sitemap: only tags in the HTML are read (an empty `hreflang` in "
              "crawl.csv means none found in the HTML).",
+             "Links to a page from addresses outside the list (an archive such as /blog/page/2/) or added by "
+             "JavaScript: `no link from another listed page` does not see them.",
              "robots.txt for bots other than Googlebot: the ai task.",
              "Soft 404 worded otherwise: only a title or H1 with 404, not found, nicht gefunden, не знайдено "
              "counts, plus one made-up address per site."],
@@ -934,6 +936,25 @@ def selftest():
         c.eq("recheck of a report made before the hreflang types: all four named as a tool change, no site change",
              (len(lang), f"new check types (not a site change): {', '.join(lang)}" in changed, "No change." in changed),
              (4, True, True))
+
+        # crawl.py gained the link check: its count, its pages and the line about addresses outside the list
+        nl = "no link from another listed page"
+        types17 = types13 + lang
+        old17 = t / "ex.test" / "2026-12-20-tech"
+        old17.mkdir()
+        (old17 / "report.md").write_text(f'<!-- run.py {json.dumps({"argv": argv})} -->\n', encoding="utf-8")
+        (old17 / "01-crawl.txt").write_text(
+            f"$ python3 -I scripts/crawl.py x\n{head}{table({k: 0 for k in types17})}\nexit 0\n", encoding="utf-8")
+        out18 = (f"{head}{table({**{k: 0 for k in types17}, nl: 1})}\n\n{nl}: 1\n  https://ex.test/alone/\n"
+                 "  linked addresses outside the list, whose own links are not seen: 0\n")
+
+        def tech18(cmd, **kw):
+            return R(0, out18) if Path(cmd[2]).name == "crawl.py" else fake(1)(cmd)
+        _, d18 = ex(["recheck", str(old17 / "report.md")], t, "2026-12-21", tech18, quiet)
+        changed = (d18 / "report.md").read_text().split("### 1.")[1].split("### 2.")[0]
+        c.eq("recheck of a report made before the link check: the new type named as a tool change, no site change",
+             (all_types[-1], f"new check types (not a site change): {nl}" in changed, "No change." in changed),
+             (nl, True, True))
 
         cmds = []
 
