@@ -14,6 +14,9 @@ and for our own User-Agent (`seo-audit`, else `*`). An address our group disallo
 says `not fetched` and it is left out of every check. --owner-permission: an audit the owner asked for.
 A sitemap may be gzipped (.xml.gz). noindex counts from meta robots, meta googlebot and X-Robots-Tag.
 Words are `n/a` for text written mostly without spaces (Chinese, Japanese, Thai): a count would be wrong.
+hreflang is read from the HTML only (not from HTTP headers or the sitemap) and checked between the crawled
+pages, with no extra request: the pages must link back, name themselves, and point to a 200 page that may be
+indexed. A target outside the list is named as not checked.
 The summary lists candidates, not verdicts: check each one by opening the page.
 """
 import gzip
@@ -25,7 +28,7 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ai_access import allowed, group_for, own_access, parse_robots, path_of, status_policy  # noqa: E402
@@ -41,7 +44,7 @@ VALUE_DIRECTIVES = {"max-snippet", "max-image-preview", "max-video-preview", "un
 ARTICLE = {"Article", "BlogPosting", "NewsArticle", "TechArticle"}
 FIELDS = ["url", "status", "final_url", "canonical", "canonical_elsewhere", "robots", "title", "title_len",
           "desc_len", "h1_count", "h1", "h2_count", "words", "jsonld_types", "jsonld_errors",
-          "date_published", "date_modified", "x_robots", "redirect_steps", "redirect_codes", "robots_txt"]
+          "date_published", "date_modified", "x_robots", "redirect_steps", "redirect_codes", "robots_txt", "hreflang"]
 
 
 def locs(xml):
@@ -137,8 +140,53 @@ def row(url, status, final, html, headers=None, hops=None):
         "words": "n/a" if a["_nospace_share"] > 0.5 else a["visible_words"],
         "jsonld_types": "|".join(a["jsonld_types"]), "jsonld_errors": a["jsonld_parse_errors"],
         "date_published": pub, "date_modified": mod,
+        "hreflang": "|".join(code for code, _ in a["_hreflang"]),
+        "_hreflang": [(code, urljoin(final or url, to)) for code, to in a["_hreflang"]],
     })
     return r
+
+
+def address(url):
+    """What makes two addresses the same page here: the rule of canonical_elsewhere in common.py."""
+    u = urlsplit(url)
+    return u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query
+
+
+def hreflang_issues(rows):
+    """{type: [lines]} for the language versions, from the rows alone. One line per page and target:
+    `page -> target (codes)`. A target that cannot be used is not also reported as not linking back."""
+    at = lambda r: r.get("final_url") or r["url"]  # noqa: E731
+    listed = {address(r["url"]): r for r in rows}
+    answered = {address(at(r)): r for r in reversed(rows)}
+    no_return, no_self, bad, unknown = [], [], [], []
+    for r in rows:
+        if r["status"] != 200 or not r.get("_hreflang"):
+            continue
+        me, targets = address(at(r)), {}
+        for code, to in r["_hreflang"]:
+            targets.setdefault(address(to), (to, []))[1].append(code)
+        if me not in targets:
+            no_self.append(at(r))
+        for key, (to, codes) in targets.items():
+            if key == me:
+                continue
+            line, t = f"{at(r)} -> {to} ({', '.join(codes)})", answered.get(key) or listed.get(key)
+            if t is None:
+                unknown.append(f"{line}: not in the list")
+            elif t.get("_not_fetched"):
+                unknown.append(f"{line}: not fetched")
+            elif t["status"] != 200:
+                bad.append(f"{line}: {t['status']}")
+            elif address(at(t)) != key:
+                bad.append(f"{line}: redirected ({t.get('redirect_codes') or '?'})")
+            elif t.get("_noindex"):
+                bad.append(f"{line}: noindex")
+            elif me not in {address(x) for _, x in t.get("_hreflang", [])}:
+                no_return.append(line)
+    # two listed addresses that end at one page give the same lines: keep one
+    return {k: list(dict.fromkeys(v)) for k, v in (
+        ("hreflang: no return link", no_return), ("hreflang: page not in its own set", no_self),
+        ("hreflang: target not 200 or noindex", bad), ("hreflang: target not checked", unknown))}
 
 
 def summary(rows, every=False, site=None):
@@ -167,6 +215,7 @@ def summary(rows, every=False, site=None):
         "blocked by robots.txt": [r["url"] + ("" if r["robots_txt"] == "blocked" else r["robots_txt"][7:])
                                   for r in rows if r.get("robots_txt", "").startswith("blocked")],
         NOT_FETCHED: [r["url"] for r in rows if r.get("_not_fetched")],
+        **hreflang_issues(rows),
     }
     return issues if every else {k: v for k, v in issues.items() if v}
 
@@ -260,8 +309,8 @@ def selftest():
     c.eq("h1 count shown", s["h1 count is not 1"], ["https://e.test/b/ (2)"])
     c.eq("article without dateModified", s["article without dateModified"], ["https://e.test/a/?x=1&y=2"])
     every = summary(rows, every=True)
-    c.eq("every=True: all 13 issue types, the empty ones as []",
-         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (13, True, []))
+    c.eq("every=True: all 17 issue types, the empty ones as []",
+         (len(every), {k: v for k, v in every.items() if v} == s, every["broken JSON-LD"]), (17, True, []))
     import contextlib
     import io
     site["https://e.test/empty.xml"] = "<urlset></urlset>"
@@ -272,6 +321,7 @@ def selftest():
          (codes, "0 pages from the sitemap: https://e.test/missing.xml: HTTP 404" in buf.getvalue(),
           "0 pages from the sitemap: no <loc> in it" in buf.getvalue()), ([1, 1], True, True))
     blind_spots(c)
+    language_versions(c)
     return c.done()
 
 
@@ -375,9 +425,64 @@ def blind_spots(c):
     site["/robots.txt"] = robots
     with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
         main(["--sitemap", n + "/sitemap.xml.gz", str(Path(tmp) / "c.csv")], f)
-    table = [m[1] for m in (re.match(r"  (\S.*?)\s+\d+$", x) for x in buf.getvalue().splitlines()) if m][:13]
-    c.eq("the count table lists all 13 types, old ones first in the old order, new ones last",
-         table[-4:], ["broken JSON-LD", "soft 404", "blocked by robots.txt", NOT_FETCHED])
+    table = [m[1] for m in (re.match(r"  (\S.*?)\s+\d+$", x) for x in buf.getvalue().splitlines()) if m][:17]
+    c.eq("the count table lists all 17 types, old ones first in the old order, new ones last",
+         table[-8:], ["broken JSON-LD", "soft 404", "blocked by robots.txt", NOT_FETCHED,
+                      "hreflang: no return link", "hreflang: page not in its own set",
+                      "hreflang: target not 200 or noindex", "hreflang: target not checked"])
+
+
+def language_versions(c):
+    """hreflang between crawled pages; every line below worked out by hand from the tags."""
+    h = "https://h.test"
+    tags = lambda **t: "".join(f'<link rel="alternate" hreflang="{k.replace("_", "-")}" href="{v}">' for k, v in t.items())  # noqa: E731
+    page = lambda head: f"<html><head><title>T</title>{head}</head><body><h1>x</h1></body></html>"  # noqa: E731
+    de = page(tags(de=h + "/de/", en="https://H.test/en", uk=h + "/uk/", x_default=h + "/de/"))
+    # path -> (status, body, hops, final path)
+    site = {
+        "/robots.txt": (200, "User-agent: *\nDisallow: /closed/\n", [], None),
+        "/de/": (200, de, [], None),
+        "/en/": (200, page(tags(de=h + "/de/", en=h + "/en/")), [], None),  # forgets /uk/
+        "/uk/": (200, page(tags(de=h + "/de/", en=h + "/en/", uk="/uk/")), [], None),  # its own link is relative
+        "/a/": (200, page(tags(en=h + "/b/")), [], None),  # does not name itself
+        "/b/": (200, page(tags(de=h + "/a/", en=h + "/b/")), [], None),
+        "/c/": (200, page(tags(de=h + "/c/", en=h + "/gone/", fr=h + "/hidden/", it=h + "/moved/",
+                               es="https://other.test/es/", pl=h + "/closed/", nl=h + "/plain/", nl_BE=h + "/plain/")), [], None),
+        "/hidden/": (200, page('<meta name="robots" content="noindex">'), [], None),
+        "/moved/": (200, de, [301], "/de/"),
+        "/plain/": (200, page(""), [], None),  # no hreflang at all
+        "/closed/": (200, page(""), [], None),
+    }
+    log = []
+
+    class Fake:
+        last_headers, last_hops = {}, []
+
+        def get(self, url):
+            log.append(url[len(h):])
+            st, body, self.last_hops, final = site.get(url[len(h):], (404, "", [], None))
+            return st, h + final if final else url, body
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "c.csv"
+        urls = [h + p for p in ("/de/", "/en/", "/uk/", "/a/", "/b/", "/c/", "/gone/", "/hidden/", "/moved/", "/plain/", "/closed/")]
+        rows, info = crawl(urls, out, Fake())
+        with open(out, encoding="utf-8") as fh:
+            cells = {r["url"][len(h):]: r["hreflang"] for r in csv.DictReader(fh)}
+    got = summary(rows, every=True, site=info)
+    c.eq("hreflang: no return link; two codes for one target are one line; case, trailing slash and a relative "
+         "address do not count; a page without hreflang links back to nobody",
+         got["hreflang: no return link"], [f"{h}/uk/ -> {h}/en/ (en)", f"{h}/c/ -> {h}/plain/ (nl, nl-BE)"])
+    c.eq("hreflang: a page that names others but not itself", got["hreflang: page not in its own set"], [f"{h}/a/"])
+    c.eq("hreflang: target answers 404, is noindex, or redirects",
+         got["hreflang: target not 200 or noindex"],
+         [f"{h}/c/ -> {h}/gone/ (en): 404", f"{h}/c/ -> {h}/hidden/ (fr): noindex", f"{h}/c/ -> {h}/moved/ (it): redirected (301)"])
+    c.eq("hreflang: a target outside the list or closed for seo-audit is 'not checked', not a problem",
+         got["hreflang: target not checked"],
+         [f"{h}/c/ -> https://other.test/es/ (es): not in the list", f"{h}/c/ -> {h}/closed/ (pl): not fetched"])
+    c.eq("hreflang: codes in the csv, empty when the HTML has none",
+         (cells["/de/"], cells["/plain/"]), ("de|en|uk|x-default", ""))
+    c.eq("hreflang: no extra request (robots.txt, 10 pages, the made-up address)", len(log), 12)
 
 
 def write_list(d, urls):

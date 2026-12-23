@@ -20,7 +20,7 @@ Built from audits of real sites. The audit is split into fixed tasks. Each task 
 | Task | Answers | Runs, always in this order |
 |---|---|---|
 | `speed` | How fast is it for real users? What in the HTML delays rendering? | `psi.py` (CrUX p75, lab median of 3, heaviest files), `page.py` per URL |
-| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do template pages repeat one text? With `--sf`: what does following links find (broken internal links, redirect chains, pages left out of the sitemap)? | `crawl.py` (13 issue types, each listed with its count, zeros included), `template_compare.py`, `sf.py` (optional, needs Screaming Frog) |
+| `tech` | Which pages answer wrong, point elsewhere, lack a title, H1 or date? Do the language versions link back to each other? Do template pages repeat one text? With `--sf`: what does following links find (broken internal links, redirect chains, pages left out of the sitemap)? | `crawl.py` (17 issue types, each listed with its count, zeros included), `template_compare.py`, `sf.py` (optional, needs Screaming Frog) |
 | `ai` | May AI bots read the pages? Is the content there without JavaScript? Does AI search cite the site, only read it, or name it? | `ai_access.py`, `ai_citations.py`, then the queries answered from memory again with `--force-search` |
 | `gsc` | What gets clicks, which queries sit at position 4-20, where do several pages compete for one query? | `gsc.py` by page, by query, opportunities |
 | `recheck` | What changed since an earlier report? | the earlier task with the same inputs |
@@ -43,11 +43,11 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 
 | Script | Answers | Self-test |
 |---|---|---|
-| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 44 |
+| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 45 |
 | `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
 | `speed_tree.py` | What to do about a slow page: from saved PSI runs (median run, as `psi.py`) the largest LCP subpart picks the branches (lazy first image, preload, fetchpriority, preconnect, server, blocking CSS, fonts), CLS culprits grouped; a task only when the users columns say slow; animation and JS rendering marked "check by hand" | 11 |
-| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 17 |
-| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot, not fetched because robots.txt disallows `seo-audit` | 24 |
+| `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 18 |
+| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot, not fetched because robots.txt disallows `seo-audit`, hreflang (no return link, a page not in its own set, a target that is not 200 or is noindex, a target not checked) | 30 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, index status | 10 |
 | `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 26 |

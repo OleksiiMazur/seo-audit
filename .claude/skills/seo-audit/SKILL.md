@@ -40,7 +40,7 @@ Audit a site from the outside and report only what can be proven.
 | Task | Command | Inputs | Steps, always in this order |
 |---|---|---|---|
 | speed | `python3 -I scripts/run.py speed <urls>` | 3-5 key URLs: home, top template, top article | `psi.py` (real users CrUX p75, lab median of 3, heaviest files), then `page.py` per URL (blocking scripts and CSS, images) |
-| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>] [--sf]` | sitemap; optional: pages of one template; Screaming Frog installed for `--sf` | `crawl.py` (13 issue types, every one listed with its count; robots.txt read as Googlebot and for seo-audit, one made-up address for soft 404), then `template_compare.py`, then `sf.py` (only with `--sf`: Screaming Frog follows links from the home page; a separate source, never merged with or compared to `crawl.py`) |
+| tech | `python3 -I scripts/run.py tech --sitemap <url>` (or `--urls <file>`) `[--template <base> <others>] [--sf]` | sitemap; optional: pages of one template; Screaming Frog installed for `--sf` | `crawl.py` (17 issue types, every one listed with its count; robots.txt read as Googlebot and for seo-audit, one made-up address for soft 404, hreflang between the crawled pages), then `template_compare.py`, then `sf.py` (only with `--sf`: Screaming Frog follows links from the home page; a separate source, never merged with or compared to `crawl.py`) |
 | ai | `python3 -I scripts/run.py ai <urls> [--queries <file> --country <CC> [--name <Brand>]]` | key URLs; optional: queries people ask (paid, about $0.04 a run, 3 runs per query (`--runs`): 5 queries ≈ $0.60; cap `--max-usd` per step, default 2) | `ai_access.py` (robots.txt per bot; HTML without JavaScript vs rendered), then `ai_citations.py`, then the same with `--force-search` for the queries answered from memory |
 | gsc | `python3 -I scripts/run.py gsc --site sc-domain:<domain>` | Search Console read access | performance by page, by query; queries at position 4-20 and several pages on one query |
 | recheck | `python3 -I scripts/run.py recheck out/<host>/<date>-<task>/report.md` | an earlier report | the same task with the same inputs, plus "What changed" per step |
@@ -160,7 +160,7 @@ Priority: now | next
 
 - **Google AI Overviews** are checked in a browser through MCP, not by `run.py`: follow [`ai-overviews.md`](ai-overviews.md), starting with its MCP preflight.
 - **A step says "not run" or "dropped".** Leave it; it is part of the report. Fix the input or the script, then run the whole task again, not that step alone.
-- **The person asks for a check no task covers** (hreflang across languages, one page in DevTools). Do it as a separate, named check with its command. Do not fold it into a task.
+- **The person asks for a check no task covers** (one page in DevTools, hreflang in HTTP headers). Do it as a separate, named check with its command. Do not fold it into a task.
 - **Lab says 42, users say fine.** Report the users' number. Mention the lab run only if it explains something.
 - **A crawl row is 429.** Re-fetch that URL alone after a pause before counting it as an error.
 - **One address in two steps** (`crawl.py` `not 200` and `sf.py` `internal 4xx/5xx`). One finding. Its Seen cites both steps, each with its own number; its Change covers what each step shows (the sitemap entry from step 1, the links from step 3). "A separate source" means the counts are not added up or compared, not that a finding may cite only one step.

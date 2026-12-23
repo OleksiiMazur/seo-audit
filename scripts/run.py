@@ -60,7 +60,8 @@ NOT_CHECKED = {
     "tech": ["Pages that are not in the sitemap or the URL list (with --sf: those Screaming Frog reaches by links "
              "are in its step).",
              "Links by destination (`links.py`): needs a Screaming Frog export.",
-             "hreflang between language versions: a separate named check (SKILL.md, Casebook).",
+             "hreflang in HTTP headers or in the sitemap: only tags in the HTML are read (an empty `hreflang` in "
+             "crawl.csv means none found in the HTML).",
              "robots.txt for bots other than Googlebot: the ai task.",
              "Soft 404 worded otherwise: only a title or H1 with 404, not found, nicht gefunden, не знайдено "
              "counts, plus one made-up address per site."],
@@ -906,6 +907,26 @@ def selftest():
         changed = (d13 / "report.md").read_text().split("### 1.")[1].split("### 2.")[0]
         c.eq("recheck after the robots.txt rule: the new type named as a tool change, its rows left out of the diff",
              (f"new check types (not a site change): {nf}" in changed, "No change." in changed), (True, True))
+
+        # crawl.py gained four hreflang types: the same rule
+        import crawl
+        types13, all_types = types12 + [nf], list(crawl.summary([], every=True))
+        lang = [k for k in all_types if k.startswith("hreflang: ")]
+        old13 = t / "ex.test" / "2026-12-12-tech"
+        old13.mkdir()
+        (old13 / "report.md").write_text(f'<!-- run.py {json.dumps({"argv": argv})} -->\n', encoding="utf-8")
+        (old13 / "01-crawl.txt").write_text(
+            f"$ python3 -I scripts/crawl.py x\n{head}{table({k: 0 for k in types13})}\nexit 0\n", encoding="utf-8")
+        out17 = (f"{head}{table({**{k: 0 for k in types13 + lang}, lang[0]: 1})}\n\n{lang[0]}: 1\n"
+                 "  https://ex.test/uk/ -> https://ex.test/en/ (en)\n") if lang else ""
+
+        def tech17(cmd, **kw):
+            return R(0, out17) if Path(cmd[2]).name == "crawl.py" else fake(1)(cmd)
+        _, d17 = ex(["recheck", str(old13 / "report.md")], t, "2026-12-13", tech17, quiet)
+        changed = (d17 / "report.md").read_text().split("### 1.")[1].split("### 2.")[0]
+        c.eq("recheck of a report made before the hreflang types: all four named as a tool change, no site change",
+             (len(lang), f"new check types (not a site change): {', '.join(lang)}" in changed, "No change." in changed),
+             (4, True, True))
 
         cmds = []
 

@@ -238,7 +238,13 @@ Today `sf.py` exports Internal:All and All Outlinks, and reads 8 columns of the 
    - Second source: Screaming Frog's `Canonical Link Element 1` column plus the target's own row. Add the column to `NEED_INTERNAL` only then.
    - Then add the deferred case from item 4.
 2. **The crawl depth of the pages that earn money**, only when an audit asks whether they are hard to reach.
-3. **hreflang** stays a separate named check (SKILL.md, Casebook) until a site with several languages needs it.
+3. **hreflang** ✅ 23 Dec 2026. A site with three languages needed it. Four types, last in `crawl.py`'s table, no extra request (the pages are already fetched):
+   - `hreflang: no return link`. Google: "If page X links to page Y, page Y must link back to page X"; otherwise the tags may be ignored ([localized versions](https://developers.google.com/search/docs/specialty/international/localized-versions));
+   - `hreflang: page not in its own set`;
+   - `hreflang: target not 200 or noindex` (also a target that redirects);
+   - `hreflang: target not checked`: outside the crawl list, or not fetched.
+   - Read from the HTML only. hreflang in HTTP headers or in the sitemap is named under "Not checked".
+   - Checked on haveimpact.online (12 pages, 3 languages): 0 in every type; a recheck of the 8 Dec report names the four types as a tool change and says "No change".
 4. **Structured data errors.** First check in the app whether the free version can export them. The pricing page refused an automated read on 10 Dec 2026.
 
 Each new column needs: the question it answers, reading by name, and a self-test on a trimmed real export, as now. Features that need a licence stay out while the tool assumes the free version.

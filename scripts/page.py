@@ -52,7 +52,7 @@ class Page(HTMLParser):
         self.skip = 0
         self.scripts, self.inline_scripts, self.inline_head_scripts = [], 0, 0
         self.css, self.preloads, self.preconnects, self.imgs = [], [], [], []
-        self.meta, self.canonical, self.hreflang = {}, [], []
+        self.meta, self.canonical, self.hreflang, self.hreflang_to = {}, [], [], []
         self.title, self._title = "", False
         self.headings, self._h = [], None
         self.links, self._a = [], None
@@ -91,6 +91,8 @@ class Page(HTMLParser):
                 self.canonical.append(href)
             if "alternate" in rel and a.get("hreflang"):
                 self.hreflang.append(a["hreflang"])
+                if href.strip():
+                    self.hreflang_to.append((a["hreflang"].strip(), href.strip()))
         elif tag == "img":
             self.imgs.append({"sized": bool(a.get("width") and a.get("height")), "lazy": a.get("loading") == "lazy",
                               "srcset": bool(a.get("srcset")), "alt": "alt" in a,
@@ -176,6 +178,7 @@ def analyse(html):
         "first_img_lazy": bool(imgs and imgs[0]["lazy"]),
         "img_missing_alt": sum(not i["alt"] for i in imgs),
         "_links": p.links,
+        "_hreflang": p.hreflang_to,
         "_nospace_share": round(p.nospace / p.letters, 2) if p.letters else 0.0,
     }
 
@@ -194,6 +197,7 @@ def main(a, fetcher=None):
     res = analyse(load(src, fetcher))
     links = res.pop("_links")
     res.pop("_nospace_share")
+    res.pop("_hreflang")
     if "--links" in a:
         res["links"] = [f'{x["href"]} | {x["text"]}' + (f' | rel={x["rel"]}' if x["rel"] else "") for x in links]
     else:
@@ -209,6 +213,9 @@ def selftest():
     c.eq("description", r["meta_description"], "A short description.")
     c.eq("canonical", r["canonical"], ["https://example.com/sample/"])
     c.eq("hreflang", r["hreflang"], ["en", "de"])
+    c.eq("hreflang addresses, one without href left out",
+         [r["_hreflang"], analyse('<link rel="alternate" hreflang="fr"><link rel="alternate" hreflang="it" href="/it/">')["_hreflang"]],
+         [[("en", "https://example.com/sample/"), ("de", "https://example.com/de/sample/")], [("it", "/it/")]])
     c.eq("one h1, nested tag text joined", (r["h1_count"], r["headings"][0]), (1, "h1: Hello World"))
     c.eq("h2 order", r["headings"][1:], ["h2: First part", "h2: Second part"])
     # by hand: Hello World 2 + alpha..delta 4 + First part 2 + About us 2 + Second part 2 + Partner 1 + x 1
