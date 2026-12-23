@@ -32,7 +32,7 @@ from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ai_access import allowed, group_for, own_access, parse_robots, path_of, status_policy  # noqa: E402
-from common import Checks, Fetcher, canonical_elsewhere  # noqa: E402
+from common import Checks, Fetcher, address, canonical_elsewhere  # noqa: E402
 from page import analyse  # noqa: E402
 
 NOT_FETCHED = "not fetched (robots.txt disallows seo-audit)"
@@ -144,12 +144,6 @@ def row(url, status, final, html, headers=None, hops=None):
         "_hreflang": [(code, urljoin(final or url, to)) for code, to in a["_hreflang"]],
     })
     return r
-
-
-def address(url):
-    """What makes two addresses the same page here: the rule of canonical_elsewhere in common.py."""
-    u = urlsplit(url)
-    return u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query
 
 
 def hreflang_issues(rows):

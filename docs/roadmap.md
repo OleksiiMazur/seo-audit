@@ -278,6 +278,16 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 - **Rule added (81152b3), agreed with the owner:** the Casebook line "FAQ markup". After it F1 passes 3 of 3 (`runs/2026-12-23-F1-4.md` to `-6.md`), and the outdated fact is gone.
 - The same line says that an FAQ already on the site stays. Google: "there's no need to proactively remove it. Structured data that's not being used does not cause problems for Search" ([2023](https://developers.google.com/search/blog/2023/08/howto-faq-changes)). Asked once by hand to write a task that removes an FAQ, the skill refused. No case for it yet.
 
+### 10. One address, two spellings ✅ 24 Dec 2026
+
+**Gap.** Seen on a real blog with Russian and Japanese addresses (10 Dec 2026, 290 pages read): the sitemap gives them percent-encoded, the canonical in letters, and `crawl.py` compared them as text. All 8 "canonical points elsewhere" were false. The same cause on the way out: an address in letters (`/öffnung/`) was not fetched at all (`ERR UnicodeEncodeError`) and was counted as "not 200".
+
+**How.** `common.py`: `ascii_url` (letters and spaces percent-encoded, hex in capitals, an umlaut domain as `xn--`; `%2F` stays apart from a slash) and one `address()` for canonical and hreflang. `Fetcher` sends an address in letters encoded and gives it back as it was asked, so it does not look like a redirect.
+
+**Done when.** The self-tests pass (3 new, two of them seen failing first), and the saved crawl of that blog gives 0 instead of 8. Both hold.
+
+**Left.** `ai_access.py` still compares a robots.txt rule with an address as text: `Disallow: /%C3%BCber/` does not match `/über/`.
+
 ## Already there
 
 The review asked for these. They exist:

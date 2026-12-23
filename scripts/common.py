@@ -5,12 +5,14 @@ an environment variable or from a file in the key folder:
     $SEO_AUDIT_KEYS (default ~/.config/seo-audit)/<name>
 """
 import os
+import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 UA = "Mozilla/5.0 (compatible; seo-audit/0.1; +https://github.com/OleksiiMazur/seo-audit)"
 
@@ -64,17 +66,20 @@ class Fetcher:
         return {k.lower(): h.get_all(k) if hasattr(h, "get_all") else [h[k]] for k in dict.fromkeys(h.keys())}
 
     def get_bytes(self, url):
-        """(status, final_url, body bytes). Network errors -> (\"ERR <reason>\", \"\", b\"\")."""
+        """(status, final_url, body bytes). Network errors -> (\"ERR <reason>\", \"\", b\"\").
+        An address in letters goes out percent-encoded; without a redirect, final_url is the address as given."""
+        wire = url if url.isascii() and " " not in url else ascii_url(url)
         for attempt in (1, 2):
             if self._last is not None:
                 self.sleep(self.delay)
             self._last = url
             self.chain.codes, self.last_headers = [], {}
-            req = urllib.request.Request(url, headers={"User-Agent": self.ua})
+            req = urllib.request.Request(wire, headers={"User-Agent": self.ua})
             try:
                 with self.opener(req, timeout=self.timeout) as r:
                     self.last_hops, self.last_headers = list(self.chain.codes), self._headers(getattr(r, "headers", None))
-                    return r.status, r.geturl(), r.read()
+                    final = r.geturl()
+                    return r.status, url if final == wire else final, r.read()
             except urllib.error.HTTPError as e:
                 self.last_hops, self.last_headers = list(self.chain.codes), self._headers(e.headers)
                 if e.code in (429, 503) and attempt == 1:
@@ -93,13 +98,28 @@ class Fetcher:
         return status, final, body.decode("utf-8", "replace")
 
 
+def ascii_url(url):
+    """The address as it goes over the wire: letters outside ASCII and spaces percent-encoded, an umlaut domain
+    as xn--. What is encoded already stays encoded, with its hex in capitals: %2F never becomes a slash."""
+    u = urlsplit(url)
+    enc = lambda s: re.sub(r"%[0-9a-fA-F]{2}", lambda m: m[0].upper(), quote(s, safe="%/:=&?~+!$,;'@()*[]|"))  # noqa: E731
+    label = lambda s: s if s.isascii() else "xn--" + unicodedata.normalize("NFC", s.lower()).encode("punycode").decode()  # noqa: E731
+    return u._replace(netloc=".".join(map(label, u.netloc.split("."))), path=enc(u.path), query=enc(u.query)).geturl()
+
+
+def address(url):
+    """What makes two addresses the same page: scheme and host without case; a trailing slash and a #fragment
+    do not count; letters and their percent-encoded form are one spelling."""
+    u = urlsplit(ascii_url(url))
+    return u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query
+
+
 def canonical_elsewhere(page_url, canonical):
-    """True when the canonical names another URL than the page. A relative href is resolved against the
-    page URL; scheme and host compare without case; a trailing slash and a #fragment do not count."""
+    """True when the canonical names another URL than the page (the rule of address()). A relative href is
+    resolved against the page URL."""
     if not canonical or not canonical.strip():
         return False
-    key = lambda u: (u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query)  # noqa: E731
-    return key(urlsplit(page_url)) != key(urlsplit(urljoin(page_url, canonical.strip())))
+    return address(page_url) != address(urljoin(page_url, canonical.strip()))
 
 
 def load(src, fetcher=None):
@@ -175,6 +195,18 @@ def selftest():
     c.eq("canonical: relative to another page, other host, other query -> elsewhere",
          [canonical_elsewhere(page_url, x) for x in ("/b/", "https://www.e.test/a/", "/a/?p=2")],
          [True, True, True])
+    # one address in two spellings: letters, or percent-encoded (к = %D0%BA, ü = %C3%BC); bücher = xn--bcher-kva
+    c.eq("canonical: the same address in letters and percent-encoded, either way round, hex in any case, an umlaut "
+         "domain as xn-- -> not elsewhere",
+         [canonical_elsewhere(*x) for x in (("https://e.test/%d0%ba/", "https://e.test/к/"),
+                                            ("https://e.test/к/", "/%D0%BA/"),
+                                            ("https://e.test/%d0%ba/", "/%D0%BA/"),
+                                            ("https://e.test/?q=%c3%bc", "/?q=ü"),
+                                            ("https://xn--bcher-kva.test/", "https://Bücher.test/"))],
+         [False] * 5)
+    c.eq("canonical: other letters, or %2F against a real slash, is another address -> elsewhere",
+         [canonical_elsewhere("https://e.test/%d0%ba/", "/м/"), canonical_elsewhere("https://e.test/a%2Fb/", "/a/b/")],
+         [True, True])
 
     # a real local server (127.0.0.1, no internet): 301 -> 302 -> 200, headers, bytes
     import gzip
@@ -193,7 +225,7 @@ def selftest():
                 self.end_headers()
                 return
             body = gzip.compress(b"<urlset/>") if self.path == "/s.xml.gz" else b"fine"
-            self.send_response(200 if self.path in ("/ok", "/s.xml.gz") else 404)
+            self.send_response(200 if self.path in ("/ok", "/s.xml.gz", "/%C3%B6ffnung/", "/a%20b/?q=%C3%BC") else 404)
             if self.path == "/ok":
                 self.send_header("X-Robots-Tag", "noindex")
                 self.send_header("X-Robots-Tag", "otherbot: nofollow")
@@ -215,6 +247,10 @@ def selftest():
     c.eq("no redirect -> no hops", f.last_hops, [])
     c.eq("get_bytes: a gzip body unchanged (get would decode it to text)",
          f.get_bytes(base + "/s.xml.gz")[2][:2], b"\x1f\x8b")
+    c.eq("an address in letters or with a space is fetched percent-encoded; the final URL stays as it was asked, so "
+         "it does not look like a redirect",
+         [f.get(base + x)[:2] for x in ("/öffnung/", "/a b/?q=ü")],
+         [(200, base + "/öffnung/"), (200, base + "/a b/?q=ü")])
     c.eq("404: status, empty body, hops reset", (f.get(base + "/nope")[0], f.last_hops), (404, []))
     srv.shutdown()
     return c.done()
