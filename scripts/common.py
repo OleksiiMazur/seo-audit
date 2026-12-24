@@ -114,13 +114,18 @@ class Fetcher:
         return status, final, body.decode("utf-8", "replace")
 
 
+def percent(s):
+    """A path or query in one spelling (RFC 3986): letters outside ASCII and spaces percent-encoded, hex in
+    capitals, plain characters not encoded (%7E is ~). An encoded sign stays encoded: %2F never becomes a slash."""
+    plain = lambda m: c if re.match(r"[A-Za-z0-9._~-]", c := chr(int(m[1], 16))) else m[0].upper()  # noqa: E731
+    return re.sub(r"%([0-9a-fA-F]{2})", plain, quote(s, safe="%/:=&?~+!$,;'@()*[]|"))
+
+
 def ascii_url(url):
-    """The address as it goes over the wire: letters outside ASCII and spaces percent-encoded, an umlaut domain
-    as xn--. What is encoded already stays encoded, with its hex in capitals: %2F never becomes a slash."""
+    """The address as it goes over the wire: path and query as percent() writes them, an umlaut domain as xn--."""
     u = urlsplit(url)
-    enc = lambda s: re.sub(r"%[0-9a-fA-F]{2}", lambda m: m[0].upper(), quote(s, safe="%/:=&?~+!$,;'@()*[]|"))  # noqa: E731
     label = lambda s: s if s.isascii() else "xn--" + unicodedata.normalize("NFC", s.lower()).encode("punycode").decode()  # noqa: E731
-    return u._replace(netloc=".".join(map(label, u.netloc.split("."))), path=enc(u.path), query=enc(u.query)).geturl()
+    return u._replace(netloc=".".join(map(label, u.netloc.split("."))), path=percent(u.path), query=percent(u.query)).geturl()
 
 
 def address(url):
@@ -218,9 +223,9 @@ def selftest():
          [canonical_elsewhere(*x) for x in (("https://e.test/%d0%ba/", "https://e.test/к/"),
                                             ("https://e.test/к/", "/%D0%BA/"),
                                             ("https://e.test/%d0%ba/", "/%D0%BA/"),
-                                            ("https://e.test/?q=%c3%bc", "/?q=ü"),
+                                            ("https://e.test/?q=%c3%bc", "/?q=ü"), ("https://e.test/%7Ea/", "/~a/"),
                                             ("https://xn--bcher-kva.test/", "https://Bücher.test/"))],
-         [False] * 5)
+         [False] * 6)
     c.eq("canonical: /./a/ and /b/../a/ are /a/ -> not elsewhere",
          [canonical_elsewhere("https://e.test/a/", "https://e.test" + x) for x in ("/./a/", "/b/../a/", "/.a/")],
          [False, False, True])

@@ -31,7 +31,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import FIXTURES, UA, Checks, Fetcher  # noqa: E402
+from common import FIXTURES, UA, Checks, Fetcher, percent  # noqa: E402
 from page import analyse  # noqa: E402
 
 BOTS = [  # (robots.txt token, kind, what a block stops)
@@ -103,9 +103,14 @@ def matches(pattern, path):
 
 
 def allowed(rules, path):
-    """Longest matching pattern wins; Allow wins a tie; no match = allowed."""
+    """Longest matching pattern wins; Allow wins a tie; no match = allowed. Both sides are compared
+    percent-encoded (RFC 9309, 2.2.2 and 2.2.3): in a rule `*` and a final `$` are wildcards, in the address
+    they are signs, written %2A and %24."""
+    path = percent(path).replace("*", "%2A").replace("$", "%24")
     best = None  # (length, allow)
     for allow, pattern in rules:
+        pattern = percent(pattern)
+        pattern = pattern[:-1].replace("$", "%24") + pattern[-1:]
         if matches(pattern, path):
             cand = (len(pattern), allow)
             if best is None or cand > best:
@@ -315,6 +320,18 @@ def selftest():
     c.eq("*: longer Allow /private/press/ wins", ok("ClaudeBot", "/private/press/a"), True)
     c.eq("*: tie Allow vs Disallow -> allowed", ok("ClaudeBot", "/tie/x"), True)
     c.eq("*: wildcard /*?sort= blocks", (ok("ClaudeBot", "/shop?sort=price"), ok("ClaudeBot", "/shop")), (False, True))
+    # RFC 9309, figures 4 and 6: a rule and an address are compared percent-encoded
+    shut = lambda rule, path: not allowed([(False, rule)], path)  # noqa: E731
+    c.eq("RFC 9309: letters and their percent-encoded form match, both ways, hex in any case; %62%61%7A is baz",
+         [shut(*x) for x in (("/foo/bar/ツ", "/foo/bar/%E3%83%84"), ("/foo/bar/%E3%83%84", "/foo/bar/ツ"),
+                             ("/%c3%bcber/", "/%C3%BCber/uns"), ("/foo/bar/%62%61%7A", "/foo/bar/baz"),
+                             ("/*?q=%C3%BC", "/suche?q=ü"))], [True] * 5)
+    c.eq("RFC 9309: %2A and %24 in a rule are the signs themselves; * and a final $ stay wildcards, %2F is no slash",
+         [shut(*x) for x in (("/a-%2A.html", "/a-*.html"), ("/a-%2A.html", "/a-b.html"), ("/foo-%24", "/foo-$"),
+                             ("/a$b", "/a$b"), ("/*.pdf$", "/ü.pdf"), ("/*.pdf$", "/ü.pdf?x"), ("/a%2Fb", "/a/b"))],
+         [True, False, True, True, True, False, False])
+    c.eq("the longest rule is counted percent-encoded: Allow /über/ (11) beats Disallow /%C3%BCbe (9)",
+         allowed([(True, "/über/"), (False, "/%C3%BCbe")], "/über/x"), True)
     c.eq("no groups at all -> allowed", allowed(group_for({}, "GPTBot")[1], "/"), True)
     c.eq("status policy", [status_policy(s) for s in (200, 404, 403, 429, 503, "ERR URLError")],
          ["parse", "allow all", "allow all", "block all", "block all", "block all"])

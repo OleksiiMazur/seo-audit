@@ -286,7 +286,9 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
 **Done when.** The self-tests pass (3 new, two of them seen failing first), and the saved crawl of that blog gives 0 instead of 8. Both hold.
 
-**Left.** `ai_access.py` still compares a robots.txt rule with an address as text: `Disallow: /%C3%BCber/` does not match `/über/`.
+**robots.txt, the same cause** ✅ 24 Dec 2026. `ai_access.py` compared a rule with an address as text: `Disallow: /%C3%BCber/` did not match `/über/`, so a closed page could be fetched and reported as open to bots. Now both sides are percent-encoded first ([RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html), 2.2.2 and 2.2.3), `%2A` and `%24` in a rule are the signs themselves, and the longest rule is counted in the encoded form. The examples of the standard are the self-tests (3 new). On two saved crawls (428 addresses) no verdict changed.
+
+**Left.** A robots.txt that starts with a byte order mark: `parse_robots` does not see its first `User-agent` line, so that group's rules are lost. Google ignores the mark.
 
 ### 11. Pages that no other page links to ✅ 24 Dec 2026
 
