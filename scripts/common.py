@@ -4,6 +4,7 @@ Keys never live in this repo. Each script asks for a key by name and gets it fro
 an environment variable or from a file in the key folder:
     $SEO_AUDIT_KEYS (default ~/.config/seo-audit)/<name>
 """
+import gzip
 import os
 import re
 import sys
@@ -46,6 +47,16 @@ class _Hops(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def unpack(body, packed):
+    """The body without the server's Content-Encoding. Some servers compress even when not asked to; read as text,
+    such a page has no title, no H1 and no links. Raises when it cannot be unpacked."""
+    if packed in ("", "identity") or (packed in ("gzip", "x-gzip") and body[:2] != b"\x1f\x8b"):
+        return body
+    if packed in ("gzip", "x-gzip"):
+        return gzip.decompress(body)
+    raise ValueError(packed)
+
+
 class Fetcher:
     """One GET at a time with a pause between requests; on 429/503 waits (Retry-After) and retries once.
     Many sites rate-limit parallel crawling; an audit must not look like an attack.
@@ -78,8 +89,13 @@ class Fetcher:
             try:
                 with self.opener(req, timeout=self.timeout) as r:
                     self.last_hops, self.last_headers = list(self.chain.codes), self._headers(getattr(r, "headers", None))
-                    final = r.geturl()
-                    return r.status, url if final == wire else final, r.read()
+                    final, body = r.geturl(), r.read()
+                    packed = " ".join(self.last_headers.get("content-encoding", [])).strip().lower()
+                    try:
+                        body = unpack(body, packed)
+                    except (OSError, EOFError, ValueError):
+                        return f"ERR cannot unpack {packed}", "", b""
+                    return r.status, url if final == wire else final, body
             except urllib.error.HTTPError as e:
                 self.last_hops, self.last_headers = list(self.chain.codes), self._headers(e.headers)
                 if e.code in (429, 503) and attempt == 1:
@@ -109,9 +125,10 @@ def ascii_url(url):
 
 def address(url):
     """What makes two addresses the same page: scheme and host without case; a trailing slash and a #fragment
-    do not count; letters and their percent-encoded form are one spelling."""
+    do not count; letters and their percent-encoded form are one spelling, /./a/ is /a/."""
     u = urlsplit(ascii_url(url))
-    return u.scheme.lower(), u.netloc.lower(), u.path.rstrip("/"), u.query
+    path = urljoin("https://x/", u.path)[len("https://x"):] if "/." in u.path else u.path
+    return u.scheme.lower(), u.netloc.lower(), path.rstrip("/"), u.query
 
 
 def canonical_elsewhere(page_url, canonical):
@@ -204,12 +221,14 @@ def selftest():
                                             ("https://e.test/?q=%c3%bc", "/?q=ü"),
                                             ("https://xn--bcher-kva.test/", "https://Bücher.test/"))],
          [False] * 5)
+    c.eq("canonical: /./a/ and /b/../a/ are /a/ -> not elsewhere",
+         [canonical_elsewhere("https://e.test/a/", "https://e.test" + x) for x in ("/./a/", "/b/../a/", "/.a/")],
+         [False, False, True])
     c.eq("canonical: other letters, or %2F against a real slash, is another address -> elsewhere",
          [canonical_elsewhere("https://e.test/%d0%ba/", "/м/"), canonical_elsewhere("https://e.test/a%2Fb/", "/a/b/")],
          [True, True])
 
     # a real local server (127.0.0.1, no internet): 301 -> 302 -> 200, headers, bytes
-    import gzip
     import http.server
     import threading
 
@@ -224,8 +243,14 @@ def selftest():
                 self.send_header("Location", to[1])
                 self.end_headers()
                 return
-            body = gzip.compress(b"<urlset/>") if self.path == "/s.xml.gz" else b"fine"
-            self.send_response(200 if self.path in ("/ok", "/s.xml.gz", "/%C3%B6ffnung/", "/a%20b/?q=%C3%BC") else 404)
+            body = gzip.compress(b"<urlset/>" if self.path == "/s.xml.gz" else "schön".encode()) \
+                if self.path in ("/s.xml.gz", "/packed", "/cut") else b"fine"
+            body = body[:-9] if self.path == "/cut" else body
+            self.send_response(200 if self.path in ("/ok", "/s.xml.gz", "/%C3%B6ffnung/", "/a%20b/?q=%C3%BC",
+                                                "/packed", "/cut", "/br", "/plain") else 404)
+            packed = {"/packed": "gzip", "/cut": "gzip", "/br": "br", "/plain": "gzip"}.get(self.path)
+            if packed:
+                self.send_header("Content-Encoding", packed)
             if self.path == "/ok":
                 self.send_header("X-Robots-Tag", "noindex")
                 self.send_header("X-Robots-Tag", "otherbot: nofollow")
@@ -247,6 +272,10 @@ def selftest():
     c.eq("no redirect -> no hops", f.last_hops, [])
     c.eq("get_bytes: a gzip body unchanged (get would decode it to text)",
          f.get_bytes(base + "/s.xml.gz")[2][:2], b"\x1f\x8b")
+    c.eq("a page the server compresses although we did not ask is unpacked; 'gzip' said of a plain body: taken as it is",
+         [f.get(base + x)[::2] for x in ("/packed", "/plain")], [(200, "schön"), (200, "fine")])
+    c.eq("a compressed page that cannot be unpacked is an error, not a page without a title",
+         [f.get(base + x) for x in ("/br", "/cut")], [("ERR cannot unpack br", "", ""), ("ERR cannot unpack gzip", "", "")])
     c.eq("an address in letters or with a space is fetched percent-encoded; the final URL stays as it was asked, so "
          "it does not look like a redirect",
          [f.get(base + x)[:2] for x in ("/öffnung/", "/a b/?q=ü")],

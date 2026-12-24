@@ -300,6 +300,14 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
 **Done when.** The self-tests pass (4 new in `crawl.py`, 1 recheck in `run.py`; ten deliberate breaks of the code were all caught), and a recheck of haveimpact.online names the type as a tool change. Both hold: 12 pages, 0 without a link. No judgment case for this type yet.
 
+### 12. Pages the server compresses without being asked ✅ 24 Dec 2026
+
+**Gap.** Found while trying item 11 on real sites: one of eleven small sites answers every request with gzip, although the `Fetcher` does not ask for it. The page was read as it came, so all 53 pages had no title, no H1 and no links, and every check on them was wrong.
+
+**How.** `common.py`: `unpack` follows the `Content-Encoding` header. What cannot be unpacked (`br`, a cut file) is an error, not an empty page. `/./a/` and `/b/../a/` are the address `/a/`.
+
+**Done when.** The self-tests pass (3 new, seen failing first), and that site shows its titles and links. Both hold: 53 pages, 5 without a link instead of 15. In the saved crawls no page has this error (none without both title and H1).
+
 ## Already there
 
 The review asked for these. They exist:
