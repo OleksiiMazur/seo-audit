@@ -308,8 +308,8 @@ def checks(a, fetch=None, get=http_get, sites=None, find=None, live=None, find_s
     if a.task in ("speed", "ai"):
         out.append(check_site(a.urls[0], fetch, getattr(a, "owner_permission", False)))
     if a.task == "tech":
-        first = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
-                                  if x.strip() and not x.startswith("#"))
+        first = getattr(a, "site", None) or a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
+                                                       if x.strip() and not x.startswith("#"))
         out.append(check_site(first, fetch, getattr(a, "owner_permission", False)))
         if a.sitemap:
             out.append(check_sitemap(a.sitemap, fetch))
@@ -399,6 +399,11 @@ def selftest():
           ("problem", "0 pages from the sitemap: https://ok.test/gone.xml: HTTP 404"),
           ("ok", "index of 2 sitemaps, the first has 2 pages")])
 
+    import types
+    tech = types.SimpleNamespace(task="tech", site="https://ok.test/", sitemap=None, urls=None)
+    c.eq("tech --site: the site is checked by its address; no sitemap is asked for, crawl.py looks for it",
+         [x[:2] for x in checks(tech, fetch)[0]], [("site", "ok")])
+
     old = {k: os.environ.get(k) for k in ("OPENAI_API_KEY", "SEO_AUDIT_KEYS")}
     empty = HERE.parent / "out" / ".preflight-selftest-keys"
     empty.mkdir(parents=True, exist_ok=True)
@@ -474,7 +479,6 @@ def selftest():
             os.environ["SEO_AUDIT_KEYS"] = old
         import shutil
         shutil.rmtree(keys)
-    import types
     a = types.SimpleNamespace(urls=["https://e.test/", "https://e.test/b"], queries=None)
     c.eq("contract: probe and plan for every tool run.py calls, one shape",
          [sorted(probe(t)) for t in ("PSI", "GSC")] + [plan("PSI", a)["worst"], plan("GSC", a)["worst"]],

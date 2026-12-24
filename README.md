@@ -43,11 +43,11 @@ Python 3.10+, standard library only (except `gsc.py`, see `requirements.txt`). E
 
 | Script | Answers | Self-test |
 |---|---|---|
-| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 47 |
+| `run.py` | Runs a task: self-tests, fixed steps, `report.md`, `manifest.sha256`; `recheck` diffs against an earlier report (new check types, new steps and a new Screaming Frog version named apart, not as site changes); `verify` lists generated parts edited since | 50 |
 | `psi.py` | How fast is it for real users (CrUX p75 LCP, INP, CLS, TTFB)? Lab numbers as the median of N independent runs; heaviest files | 11 |
 | `speed_tree.py` | What to do about a slow page: from saved PSI runs (median run, as `psi.py`) the largest LCP subpart picks the branches (lazy first image, preload, fetchpriority, preconnect, server, blocking CSS, fonts), CLS culprits grouped; a task only when the users columns say slow; animation and JS rendering marked "check by hand" | 11 |
 | `page.py` | What delays rendering (blocking scripts, CSS), SEO tags, headings, words, all JSON-LD types | 18 |
-| `crawl.py` | Sitemap (also `.xml.gz`) or URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot, not fetched because robots.txt disallows `seo-audit`, hreflang (no return link, a page not in its own set, a target that is not 200 or is noindex, a target not checked), pages that no other listed page links to | 34 |
+| `crawl.py` | A site's address (finds the sitemap; without one, takes the pages the home page links to), a sitemap (also `.xml.gz`) or a URL list → one row per page, plus issues: non-200, redirects with their codes, noindex (meta robots, meta googlebot, `X-Robots-Tag`), canonical elsewhere (relative ones resolved), duplicate titles, H1 count, articles without `dateModified`, broken JSON-LD, soft 404, blocked by robots.txt for Googlebot, not fetched because robots.txt disallows `seo-audit`, hreflang (no return link, a page not in its own set, a target that is not 200 or is noindex, a target not checked), pages that no other listed page links to | 43 |
 | `template_compare.py` | How much text do pages of one template share (thin, templated content)? | 4 |
 | `gsc.py` | Search Console: performance, striking-distance queries (position 4-20), cannibalization, query words missing from the page's title and H1 (compounds, umlauts and endings count as the same word), index status | 21 |
 | `ai_access.py` | May AI bots read the page (robots.txt per bot: search, user-triggered, training)? Is the text, H1 and JSON-LD in the HTML, or only after JavaScript (raw HTML vs headless Chrome)? | 26 |
@@ -69,7 +69,7 @@ python3 -I scripts/selftest_all.py          # run every self-test (a few seconds
 git clone https://github.com/OleksiiMazur/seo-audit && cd seo-audit
 git config core.hooksPath hooks             # turn on the secret guard
 python3 -I scripts/selftest_all.py
-python3 -I scripts/run.py tech --sitemap https://example.com/sitemap.xml
+python3 -I scripts/run.py tech --site https://example.com/      # or --sitemap <url>, or --urls <file>
 SEO_AUDIT_SF=/path/to/screamingfrogseospider \
   python3 -I scripts/run.py tech --sitemap https://example.com/sitemap.xml --sf   # optional second source
 python3 -I scripts/run.py ai https://example.com/ https://example.com/pricing/

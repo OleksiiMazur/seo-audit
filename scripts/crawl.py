@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Polite crawl of a URL list or a sitemap: one row of SEO fields per page, plus a summary of issues.
+"""Polite crawl of a site, a sitemap or a URL list: one row of SEO fields per page, plus a summary of issues.
 
+  crawl.py --site https://example.com/ out.csv [--delay 1.0] [--limit N] [--owner-permission]
   crawl.py --sitemap https://example.com/sitemap.xml out.csv [--delay 1.0] [--limit N] [--owner-permission]
   crawl.py --urls urls.txt out.csv [--delay 1.0] [--owner-permission]
   crawl.py --selftest
@@ -12,6 +13,9 @@ them (does the site answer 200 for a page that does not exist?).
 robots.txt is read twice from the one answer: as Googlebot (the robots_txt column, "blocked by robots.txt")
 and for our own User-Agent (`seo-audit`, else `*`). An address our group disallows is not fetched: its row
 says `not fetched` and it is left out of every check. --owner-permission: an audit the owner asked for.
+--site: only the address is known. The page list comes from the sitemaps robots.txt names, else from
+/sitemap.xml, /sitemap_index.xml or /wp-sitemap.xml, else from the links on the home page (one level deep, at
+most 50 pages, no nofollow links). The output says which. 2-6 requests more than with --sitemap.
 A sitemap may be gzipped (.xml.gz). noindex counts from meta robots, meta googlebot and X-Robots-Tag.
 Words are `n/a` for text written mostly without spaces (Chinese, Japanese, Thai): a count would be wrong.
 hreflang is read from the HTML only (not from HTTP headers or the sitemap) and checked between the crawled
@@ -21,9 +25,11 @@ Links between the crawled pages are counted the same way: a page that no other l
 with the number of linked addresses outside the list, whose own links are not seen. Only <a href> in the HTML.
 The summary lists candidates, not verdicts: check each one by opening the page.
 """
+import contextlib
 import gzip
 import csv
 import html as htmllib
+import io
 import json
 import re
 import sys
@@ -44,6 +50,9 @@ SOFT404 = re.compile(r"\b404\b|not found|nicht gefunden|не знайдено", 
 # X-Robots-Tag directives that carry a value after a colon (not a bot name)
 VALUE_DIRECTIVES = {"max-snippet", "max-image-preview", "max-video-preview", "unavailable_after"}
 
+SITEMAP_LINE = re.compile(r"^\s*sitemap\s*:\s*(\S+)", re.I | re.M)  # in robots.txt
+USUAL_SITEMAPS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
+LINKED_MAX = 50  # pages taken from the home page's links when a site has no sitemap
 BASE = re.compile(r"""<base\s[^>]*?href\s*=\s*["']?([^"'\s>]+)""", re.I)
 PAGE_FILES = {"html", "htm", "shtml", "xhtml", "php", "asp", "aspx", "jsp", "cfm"}  # any other ending is a file
 
@@ -221,7 +230,7 @@ def place(url):
 
 def unlinked(rows):
     """(pages that no other listed page links to, linked page addresses of the site outside the list), from the
-    rows alone. Not asked for a link: the home page, and pages that Google is not meant to list anyway (noindex,
+    rows alone. Not asked for a link: the home page, files such as .kml, and pages that Google is not meant to list anyway (noindex,
     redirected, canonical elsewhere, not 200)."""
     ok = [r for r in rows if r["status"] == 200]
     leads = {place(r["url"]): place(r.get("final_url") or r["url"]) for r in rows}
@@ -236,8 +245,47 @@ def unlinked(rows):
                 outside.setdefault(to, u)
     home = lambda p: not p[2] and re.fullmatch(r"(/index\.\w+)?", p[1])  # noqa: E731
     pages = [r["url"] for r in ok if not (r.get("final_url") or r.get("_noindex") or r.get("canonical_elsewhere"))
-             and not home(place(r["url"])) and place(r["url"]) not in linked]
+             and is_page(r["url"]) and not home(place(r["url"])) and place(r["url"]) not in linked]
     return (pages if len(ok) > 1 else []), list(outside.values())
+
+
+def find_pages(start, fetcher, owner=False):
+    """(page addresses, where they come from) for a site known only by its address; ([], why) when it has none.
+    robots.txt for seo-audit is obeyed for the home page and for the sitemaps (owner=True: not applied)."""
+    def robots(o):
+        st, _, text = fetcher.get(o + "/robots.txt")
+        return (lambda path: True) if owner else own_access(st, text), SITEMAP_LINE.findall(text) if st == 200 else []
+    site = origin(start)
+    may, named = robots(site)
+    if not may("/"):
+        return [], f"robots.txt disallows seo-audit on {site}/"
+    st, home, html = fetcher.get(site + "/")
+    if st != 200:
+        return [], f"{site}/: HTTP {st}"
+    if origin(home) != site:  # http -> https, or to www
+        site = origin(home)
+        may, named = robots(site)
+    named = list(dict.fromkeys(urljoin(site + "/", x) for x in named))
+    for how, maps in [("named in robots.txt", named)] + [("a usual address", [site + x]) for x in USUAL_SITEMAPS]:
+        found = {}
+        # a usual address that is not there is no news; a sitemap that robots.txt names and that is gone is
+        with contextlib.nullcontext() if maps is named else contextlib.redirect_stderr(io.StringIO()):
+            for m in maps:
+                if (maps is named or m not in named) and (origin(m) != site or may(path_of(m))):
+                    found[m] = sitemap_urls(m, fetcher)
+        urls = list(dict.fromkeys(u for us in found.values() for u in us))
+        if urls:
+            return urls, f"sitemap {' + '.join(m for m, us in found.items() if us)} ({how})"
+    pages = {place(home): home}
+    follow = [x for x in analyse(html)["_links"] if "nofollow" not in x["rel"].lower().split()]
+    for u in page_links(home, html, follow):
+        if place(u)[0] == place(home)[0] and is_page(u):
+            pages.setdefault(place(u), u)
+    urls = list(pages.values())
+    notes = [f"; the first {LINKED_MAX} of {len(urls)}"] if len(urls) > LINKED_MAX else []
+    notes += ["; the home page is a <frameset>, its frames are not followed"] if re.search(r"<frameset\b", html, re.I) else []
+    return urls[:LINKED_MAX], f"links on {home}, one level deep (no sitemap in robots.txt or at " \
+        f"{', '.join(USUAL_SITEMAPS)})" + "".join(notes)
 
 
 def summary(rows, every=False, site=None):
@@ -376,6 +424,7 @@ def selftest():
     blind_spots(c)
     language_versions(c)
     links_between(c)
+    only_the_address(c)
     return c.done()
 
 
@@ -542,8 +591,6 @@ def language_versions(c):
 
 def links_between(c):
     """Pages that no other listed page links to; every link below is counted by hand."""
-    import contextlib
-    import io
     h = "https://l.test"
     a = lambda *to: "".join(f'<a href="{x}">x</a>' for x in to)  # noqa: E731
     page = lambda body, head="": f"<html><head><title>T</title>{head}</head><body><h1>x</h1>{body}</body></html>"  # noqa: E731
@@ -564,6 +611,7 @@ def links_between(c):
         "/hidden/": (200, page("", '<meta name="robots" content="noindex">'), [], None),
         "/copy/": (200, page("", '<link rel="canonical" href="/a/">'), [], None),
         "/gone/": (404, "", [], None),
+        "/map.kml": (200, "<kml/>", [], None),  # a file in the sitemap, not a page
     }
 
     class Fake:
@@ -580,16 +628,87 @@ def links_between(c):
     block = lambda out: out.split("\nno link from another listed page: ")[1].split("\n\n")[0].splitlines()  # noqa: E731
     pages = [x for x in site if x != "/robots.txt"]
     c.eq("no link: only /alone/. Its own link does not count; http, www, a ?query, a redirect, <base> and letters do; "
-         "the home page and pages that are noindex, redirected, a copy or not 200 are not asked for a link",
+         "the home page, files and pages that are noindex, redirected, a copy or not 200 are not asked for a link",
          block(run(pages))[:2], ["1", f"  {h}/alone/"])
     c.eq("no link: how many linked addresses of the site are outside the list (a file and another site do not count)",
          block(run(pages))[2:], [f"  linked addresses outside the list, whose own links are not seen: 1 ({h}/blog/page/2/)"])
     site["/"] = (200, page(a("/a/")), [], None)
-    c.eq("no link: every linked address is in the list -> 0 outside, so the answer is firm",
+    c.eq("no link: every linked address is in the list -> 0 outside",
          block(run(["/", "/a/", "/alone/"])), ["1", f"  {h}/alone/",
                                                "  linked addresses outside the list, whose own links are not seen: 0"])
     c.eq("no link: a list of one page has no other page to link from -> not a candidate",
          "  no link from another listed page 0" in run(["/a/"]), True)
+
+
+def only_the_address(c):
+    """--site: the page list from the sitemap, or from the links on the home page; worked out by hand."""
+    s = "https://s.test"
+    urlset = lambda *to: "<urlset>" + "".join(f"<url><loc>{x}</loc></url>" for x in to) + "</urlset>"  # noqa: E731
+    home = "<html><head><title>T</title></head><body><h1>x</h1>{}</body></html>"
+    a = lambda *to: "".join(f'<a href="{x}">x</a>' for x in to)  # noqa: E731
+    log = []
+
+    def fake(site):
+        class Fake:
+            last_headers, last_hops = {}, []
+
+            def get(self, url):
+                log.append(url)
+                st, body, final = site.get(url, (404, "", None))
+                return st, final or url, body
+
+            def get_bytes(self, url):
+                st, u, text = self.get(url)
+                return st, u, text.encode()
+        return Fake()
+
+    def find(site, start=s, **k):
+        log.clear()
+        with contextlib.redirect_stderr(io.StringIO()):
+            return find_pages(start, fake(site), **k)
+
+    named = {s + "/robots.txt": (200, "User-agent: *\nDisallow:\nSitemap: https://s.test/maps/pages.xml\n", None),
+             s + "/": (200, home.format(a("/nav/")), None),
+             s + "/maps/pages.xml": (200, urlset(s + "/", s + "/a/"), None)}
+    c.eq("--site: the sitemap robots.txt names; the usual addresses are not tried",
+         (find(named), log), (([s + "/", s + "/a/"], f"sitemap {s}/maps/pages.xml (named in robots.txt)"),
+                              [s + "/robots.txt", s + "/", s + "/maps/pages.xml"]))
+    guess = {**named, s + "/maps/pages.xml": (404, "", None), s + "/sitemap.xml": (200, home.format("not found"), None),
+             s + "/wp-sitemap.xml": (200, f"<sitemapindex><sitemap><loc>{s}/m1.xml</loc></sitemap></sitemapindex>", None),
+             s + "/m1.xml": (200, urlset(s + "/b/"), None)}
+    c.eq("--site: the named sitemap is gone, /sitemap.xml is an HTML page, /wp-sitemap.xml is an index -> its pages",
+         find(guess), ([s + "/b/"], f"sitemap {s}/wp-sitemap.xml (a usual address)"))
+    nav = a("/", "leistungen.html", "/kontakt/#form", "/kontakt/", "http://www.s.test/kontakt", "/index.php?id=7",
+            "/über-uns/", "/preise.pdf", "mailto:x@s.test", "tel:1", "https://other.test/x/")
+    none = {s + "/": (200, home.format(nav + '<a rel="nofollow" href="/?add-to-cart=5">x</a>'), None)}
+    links = f"links on {s}/, one level deep (no sitemap in robots.txt or at /sitemap.xml, /sitemap_index.xml, " \
+            "/wp-sitemap.xml)"
+    c.eq("--site: no sitemap -> the home page and what it links to, each once; no files, other sites or nofollow links",
+         find(none), ([s + "/", s + "/leistungen.html", s + "/kontakt/", s + "/index.php?id=7", s + "/über-uns/"], links))
+    many = {s + "/": (200, home.format(a(*(f"/p{i}/" for i in range(60)))), None)}
+    got = find(many)
+    c.eq("--site: 60 links -> the home page and the first 49, and the output says 11 are left out",
+         (len(got[0]), got[0][-1], got[1]), (50, s + "/p48/", links + "; the first 50 of 61"))
+    frames = {s + "/": (200, '<html><head><title>T</title></head><frameset cols="20,80"><frame src="nav.htm"></frameset></html>', None)}
+    c.eq("--site: a home page made of frames -> one page, and the output says why",
+         find(frames), ([s + "/"], links + "; the home page is a <frameset>, its frames are not followed"))
+    closed = {**named, s + "/robots.txt": (200, "User-agent: seo-audit\nDisallow: /\n", None)}
+    c.eq("--site: robots.txt closes / for seo-audit -> only robots.txt is requested; --owner-permission -> goes on",
+         (find(closed), log[:], find(closed, owner=True)[0]),
+         (([], f"robots.txt disallows seo-audit on {s}/"), [s + "/robots.txt"], [s + "/"] + [s + "/nav/"]))
+    c.eq("--site: a sitemap robots.txt disallows for us is not requested",
+         (find({**named, s + "/robots.txt": (200, "User-agent: *\nDisallow: /maps/\nSitemap: /maps/pages.xml", None)})[1],
+          s + "/maps/pages.xml" in log), (links, False))
+    w = "https://www.s.test"
+    moved = {"http://s.test/": (200, home.format(""), w + "/"), w + "/sitemap.xml": (200, urlset(w + "/"), None)}
+    c.eq("--site: http redirects to https://www -> robots.txt and the sitemap of the address it ends at",
+         (find(moved, "http://s.test"), w + "/robots.txt" in log),
+         (([w + "/"], f"sitemap {w}/sitemap.xml (a usual address)"), True))
+    with contextlib.redirect_stdout(io.StringIO()) as buf, tempfile.TemporaryDirectory() as tmp:
+        codes = [main(["--site", s, str(Path(tmp) / "c.csv")], fake(x)) for x in (none, {s + "/": (403, "", None)})]
+    c.eq("--site: the output starts with where the list comes from; a home page that answers 403 -> exit 1 with the reason",
+         (codes, buf.getvalue().startswith(f"page list: {links}\n5 pages -> "), f"0 pages: {s}/: HTTP 403" in buf.getvalue()),
+         ([0, 1], True, True))
 
 
 def write_list(d, urls):
@@ -602,16 +721,21 @@ def main(a, fetcher=None):
     """Exit code 1 when there are no pages to crawl (a sitemap that gave nothing is not a healthy site)."""
     opt = lambda n, d: a[a.index(n) + 1] if n in a else d  # noqa: E731
     fetcher = fetcher or Fetcher(delay=float(opt("--delay", "1.0")))
-    seen = []
-    if "--sitemap" in a:
+    seen, source = [], None
+    if "--site" in a:
+        urls, source = find_pages(opt("--site", ""), fetcher, owner="--owner-permission" in a)
+        out = a[a.index("--site") + 2]
+    elif "--sitemap" in a:
         urls, out = sitemap_urls(opt("--sitemap", ""), fetcher, seen=seen), a[a.index("--sitemap") + 2]
     else:
         urls = [u.strip() for u in open(opt("--urls", "")) if u.strip() and not u.startswith("#")]
         out = a[a.index("--urls") + 2]
     urls = list(dict.fromkeys(urls))[: int(opt("--limit", "100000"))]
     if not urls:
-        print(no_pages(seen) if seen else "0 pages: the URL list is empty")
+        print(f"0 pages: {source}" if source else no_pages(seen) if seen else "0 pages: the URL list is empty")
         return 1
+    if source:
+        print(f"page list: {source}")
     rows, site = crawl(urls, out, fetcher, owner="--owner-permission" in a)
     print(f"{len(rows)} pages -> {out}\n\nissue candidates (pages):")
     issues = summary(rows, every=True, site=site)

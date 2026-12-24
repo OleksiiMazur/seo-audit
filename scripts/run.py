@@ -2,7 +2,7 @@
 """One command per audit task. The task fixes the steps, so the same inputs give a report with the same sections.
 
   run.py speed <url> [...] [--owner-permission]
-  run.py tech  (--sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf] [--owner-permission]
+  run.py tech  (--site <url> | --sitemap <url> | --urls <file>) [--limit N] [--template <base> <other> ...] [--sf] [--owner-permission]
   run.py ai    <url> [...] [--queries <file> [--target <domain>] [--name <Brand>] --country <CC> [--runs 3] [--max-usd 2]]
                [--owner-permission]
   run.py gsc   --site <sc-domain:example.com | https://example.com/> [--owner-permission]
@@ -33,10 +33,12 @@ and dropped): the only part a person or an agent writes. manifest.sha256 in the 
 sha256 of every generated file and of the report above "## Findings"; `verify` says what was edited since.
 """
 import argparse
+import contextlib
 import csv
 import datetime
 import difflib
 import hashlib
+import io
 import json
 import os
 import re
@@ -57,8 +59,8 @@ TITLES = {"speed": "Speed", "tech": "Technical state", "ai": "AI visibility", "g
 NOT_CHECKED = {
     "speed": ["Lab numbers explain; they are not findings. Speed findings come from the real-user columns.",
               "Which scripts slow down a click: needs a DevTools trace of a slow interaction (`trace_window.py`)."],
-    "tech": ["Pages that are not in the sitemap or the URL list (with --sf: those Screaming Frog reaches by links "
-             "are in its step).",
+    "tech": ["Pages that are not in the sitemap or the URL list; with --site and no sitemap, pages the home page "
+             "does not link to (with --sf: those Screaming Frog reaches by links are in its step).",
              "Links by destination (`links.py`): needs a Screaming Frog export.",
              "hreflang in HTTP headers or in the sitemap: only tags in the HTML are read (an empty `hreflang` in "
              "crawl.csv means none found in the HTML).",
@@ -79,6 +81,12 @@ NOT_CHECKED = {
 MAX_LINES = 200
 
 
+def web_address(x):
+    if not x.startswith(("http://", "https://")):
+        raise argparse.ArgumentTypeError(f"{x}: give a full address, with https:// or http://")
+    return x
+
+
 def parse(argv):
     ap = argparse.ArgumentParser(prog="run.py", description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="task", required=True)
@@ -86,6 +94,8 @@ def parse(argv):
     p.add_argument("urls", nargs="+")
     p = sub.add_parser("tech")
     g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--site", type=web_address, help="only the site's address: crawl.py looks for the sitemap, "
+                   "else takes the pages the home page links to")
     g.add_argument("--sitemap")
     g.add_argument("--urls")
     p.add_argument("--limit", type=int)
@@ -116,13 +126,17 @@ def parse(argv):
     return ap.parse_args(argv)
 
 
+def tech_start(a):
+    """The address a tech task starts from: the site, its sitemap, or the first line of the URL list."""
+    return a.site or a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
+                                       if x.strip() and not x.startswith("#"))
+
+
 def host(a):
     if a.task == "gsc":
         h = a.site[10:] if a.site.startswith("sc-domain:") else urllib.parse.urlparse(a.site).hostname
     elif a.task == "tech":
-        src = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8")
-                                if x.strip() and not x.startswith("#"))
-        h = urllib.parse.urlparse(src).hostname
+        h = urllib.parse.urlparse(tech_start(a)).hostname
     else:
         h = urllib.parse.urlparse(a.urls[0]).hostname
     h = (h or "site").lower()
@@ -131,8 +145,7 @@ def host(a):
 
 def home(a):
     """The home page of a tech task's site, where Screaming Frog starts."""
-    src = a.sitemap or next(x.strip() for x in open(a.urls, encoding="utf-8") if x.strip() and not x.startswith("#"))
-    u = urllib.parse.urlparse(src)
+    u = urllib.parse.urlparse(tech_start(a))
     return f"{u.scheme}://{u.netloc}/"
 
 
@@ -149,7 +162,7 @@ def steps(a, d):
                      [[*a.urls, "-r", "3", "--heavy", "10", "--save", d / "psi"]]),
                 step("html", "What the HTML loads", "page.py", [[u, *own] for u in a.urls], summary=page_summary)]
     if a.task == "tech":
-        src = ["--sitemap", a.sitemap] if a.sitemap else ["--urls", a.urls]
+        src = ["--site", a.site] if a.site else ["--sitemap", a.sitemap] if a.sitemap else ["--urls", a.urls]
         lim = ["--limit", str(a.limit)] if a.limit else []
         return [step("crawl", "Crawl: one row per page, issue candidates", "crawl.py",
                      [[*src, d / "crawl.csv", *lim, *own]]),
@@ -157,7 +170,8 @@ def steps(a, d):
                      [a.template] if a.template else [], None if a.template else "not run: no --template given"),
                 step("sf", "Screaming Frog: what following links finds (a separate source)", "sf.py",
                      [["crawl", home(a), d / "sf", *(["--sitemap", a.sitemap] if a.sitemap else [])]] if a.sf else [],
-                     None if a.sf else "not run: no --sf given (optional; needs Screaming Frog installed)")]
+                     None if a.sf else "not run: no --sf given (optional; needs Screaming Frog installed)",
+                     later=(lambda: sf_found(a, d)) if a.sf and a.site else None)]
     if a.task == "ai":
         base = ["--target", a.target or host(a), "--country", a.country, "--runs", str(a.runs), "--max-usd", a.max_usd]
         base += ["--name", a.name] if a.name else []
@@ -178,6 +192,14 @@ def steps(a, d):
                 step("words", "Query words missing from the page's title and H1 (position 4-20, 90 days)", "gsc.py",
                      [[*s, "words", *own]])]
     raise ValueError(a.task)
+
+
+def sf_found(a, d):
+    """Screaming Frog after `crawl.py --site`: with the sitemap that step found. None, or more than one (sf.py
+    takes one): without it, and sf.py says that this type is not checked."""
+    raw = d / "01-crawl.txt"
+    m = re.search(r"^page list: sitemap (\S+) \(", raw.read_text(encoding="utf-8") if raw.exists() else "", re.M)
+    return [["crawl", home(a), d / "sf", *(["--sitemap", m[1]] if m else [])]], None
 
 
 def by_query(rows):
@@ -608,6 +630,26 @@ def selftest():
     c.eq("tech --sf: Screaming Frog from the home page, the same sitemap, output in the run folder",
          (flat(t[2]), t[2]["skip"]),
          ([["crawl", "https://www.ex.test/", "/o/sf", "--sitemap", "https://www.ex.test/wp/sitemap.xml"]], None))
+    only = A("tech", "--site", "https://www.ex.test/x/", "--sf")
+    t = steps(only, Path("/nowhere"))
+    c.eq("tech --site: the address alone is enough; host and home page come from it",
+         (flat(t[0]), host(only), home(only)),
+         ([["--site", "https://www.ex.test/x/", "/nowhere/crawl.csv"]], "ex.test", "https://www.ex.test/"))
+    with tempfile.TemporaryDirectory() as tmp:
+        got, t = [], steps(only, Path(tmp))
+        for line in ("page list: sitemap https://www.ex.test/s.xml (named in robots.txt)", "page list: links on x, one",
+                     "page list: sitemap https://www.ex.test/s.xml + https://www.ex.test/t.xml (named in robots.txt)"):
+            (Path(tmp) / "01-crawl.txt").write_text(f"$ x\n{line}\n5 pages\n", encoding="utf-8")
+            cmds, skip = t[2]["later"]()
+            got.append(([str(x) for x in cmds[0]][3:], skip))
+        c.eq("tech --site --sf: Screaming Frog gets the sitemap crawl.py found; none found, or several: no --sitemap",
+             got, [(["--sitemap", "https://www.ex.test/s.xml"], None), ([], None), ([], None)])
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            A("tech", "--site", "ex.test")
+    except SystemExit:
+        pass
+    c.eq("tech --site without http(s)://: a message, no run", "a full address, with https:// or http://" in err.getvalue(), True)
     g = steps(A("gsc", "--site", "sc-domain:ex.test"), o)
     c.eq("gsc: by page, by query, opportunities, query words against title and H1", [flat(s)[0][2:] for s in g],
          [["perf", "--by", "page"], ["perf", "--by", "query"], ["opportunities"], ["words"]])

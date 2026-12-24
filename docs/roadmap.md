@@ -294,19 +294,34 @@ Until then, item 2 points to the made-up worked runs (V1, V2, T4).
 
 **How.** One type, last in the table: `no link from another listed page`. No extra request: the pages are already fetched.
 - A page's own link does not count. A link to http or www, with a `?query` added, or through a redirect does. `<base href>` is obeyed.
-- Not asked for a link: the home page, and pages that are noindex, redirected, not 200, or have a canonical elsewhere.
-- Under the pages, the report says how many linked addresses of the site are outside the list. 0: the answer is firm. More: an archive such as `/blog/page/2/` may link to the page, so look there first.
+- Not asked for a link: the home page, files (`.kml`), and pages that are noindex, redirected, not 200, or have a canonical elsewhere.
+- Under the pages, the report says how many linked addresses of the site are outside the list, and names the first. An archive such as `/blog/page/2/` may link to the page, so look there first.
 - Links added by JavaScript are not seen; named under "Not checked".
 
-**Done when.** The self-tests pass (4 new in `crawl.py`, 1 recheck in `run.py`; ten deliberate breaks of the code were all caught), and a recheck of haveimpact.online names the type as a tool change. Both hold: 12 pages, 0 without a link. No judgment case for this type yet.
+**Done when.** The self-tests pass (4 new in `crawl.py`, 1 recheck in `run.py`; ten deliberate breaks of the code were all caught), and a recheck of haveimpact.online names the type as a tool change. Both hold: 12 pages, 0 without a link. On 12 other small sites: 0 on eight, 28 pages on four. Checked by hand with curl on two of them: on one, both pages have no link anywhere on the site; on the other, 4 of 5 are linked from the archive page the report names. No judgment case for this type yet.
 
 ### 12. Pages the server compresses without being asked ✅ 24 Dec 2026
 
-**Gap.** Found while trying item 11 on real sites: one of eleven small sites answers every request with gzip, although the `Fetcher` does not ask for it. The page was read as it came, so all 53 pages had no title, no H1 and no links, and every check on them was wrong.
+**Gap.** Found while trying item 11 on real sites: one of 12 small sites answers every request with gzip, although the `Fetcher` does not ask for it. The page was read as it came, so all 53 pages had no title, no H1 and no links, and every check on them was wrong.
 
 **How.** `common.py`: `unpack` follows the `Content-Encoding` header. What cannot be unpacked (`br`, a cut file) is an error, not an empty page. `/./a/` and `/b/../a/` are the address `/a/`.
 
 **Done when.** The self-tests pass (3 new, seen failing first), and that site shows its titles and links. Both hold: 53 pages, 5 without a link instead of 15. In the saved crawls no page has this error (none without both title and H1).
+
+### 13. An audit from the address alone ✅ 24 Dec 2026
+
+**Gap.** `tech` needed a sitemap or a list made by hand. Of 27 small local sites that answered (a random sample of 30), 11 have no sitemap in robots.txt or at the three usual addresses.
+
+**How.** `run.py tech --site <url>`, `crawl.py --site <url>`. The page list comes from, in this order:
+1. the sitemaps that robots.txt names;
+2. `/sitemap.xml`, `/sitemap_index.xml`, `/wp-sitemap.xml`;
+3. the links on the home page: one level deep, at most 50 pages, no files, no `nofollow` links (such as "add to cart").
+
+The first line of the output says which. robots.txt for `seo-audit` is obeyed for the home page and the sitemaps too. With `--sf`, Screaming Frog gets the sitemap that was found.
+- One level is on purpose: following every link stays Screaming Frog's job (see "Not taken").
+- A home page made of frames gives one page, and the output says why. 3 of the 11 sites are like that.
+
+**Done when.** The self-tests pass (9 new in `crawl.py`, 3 in `run.py`, 1 in `preflight.py`), and a site without a sitemap gives a report. Both hold: a site with 20 pages, all with the same title. `--site` together with `--sf` is only self-tested so far: Screaming Frog was not installed on 24 Dec.
 
 ## Already there
 
