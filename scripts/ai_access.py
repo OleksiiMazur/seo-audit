@@ -62,7 +62,7 @@ def parse_robots(text):
     """({agent token (lowercase): [(allow, pattern)]}, [Content-Signal values]).
     Groups for the same agent are merged; Sitemap, Crawl-delay and unknown lines do not end a group."""
     groups, signals, agents, in_rules = {}, [], [], False
-    for line in text.splitlines():
+    for line in text.removeprefix("\ufeff").splitlines():  # a byte order mark is not part of the first line
         line = line.split("#", 1)[0].strip()
         if ":" not in line:
             continue
@@ -332,6 +332,9 @@ def selftest():
          [True, False, True, True, True, False, False])
     c.eq("the longest rule is counted percent-encoded: Allow /über/ (11) beats Disallow /%C3%BCbe (9)",
          allowed([(True, "/über/"), (False, "/%C3%BCbe")], "/über/x"), True)
+    c.eq("a byte order mark before the first line: its group still counts, for the bots and for seo-audit",
+         (parse_robots("\ufeffUser-agent: *\nDisallow: /private/\n")[0],
+          own_access(200, "\ufeffUser-agent: seo-audit\nDisallow: /\n")("/")), ({"*": [(False, "/private/")]}, False))
     c.eq("no groups at all -> allowed", allowed(group_for({}, "GPTBot")[1], "/"), True)
     c.eq("status policy", [status_policy(s) for s in (200, 404, 403, 429, 503, "ERR URLError")],
          ["parse", "allow all", "allow all", "block all", "block all", "block all"])
